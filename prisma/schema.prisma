@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                   String          @id @default(cuid())
+  email                String          @unique
+  name                 String
+  passwordHash         String
+  role                 String          @default("OWNER")
+  webauthnCredentialId String?
+  webauthnPublicKey    String?
+  connectedWeb3Address String?
+  globalEmergencyLock  Boolean         @default(false)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  agents               Agent[]
+  wallets              AgentWallet[]
+  proposals            PaymentProposal[]
+  approvals            HumanApproval[]
+  transactions         Transaction[]
+  auditEvents          AuditEvent[]
+  apiKeys              APIKey[]
+  securityEvents       SecurityEvent[]
+}
+
+model Agent {
+  id          String        @id @default(cuid())
+  userId      String
+  name        String
+  description String
+  framework   String        @default("Custom MCP")
+  status      String        @default("ACTIVE") // ACTIVE | PAUSED | REVOKED
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallets     AgentWallet[]
+  proposals   PaymentProposal[]
+  apiKeys     APIKey[]
+
+  @@index([userId])
+}
+
+model AgentWallet {
+  id              String          @id @default(cuid())
+  userId          String
+  agentId         String
+  name            String
+  description     String
+  address         String          @unique
+  network         String          @default("Base") // Base | Base Sepolia
+  chainId         Int             @default(8453)
+  status          String          @default("ACTIVE") // ACTIVE | PAUSED | REVOKED
+  usdcBalance     Float           @default(0)
+  ethBalance      Float           @default(0)
+  lockedUsdc      Float           @default(0)
+  isDemo          Boolean         @default(true)
+  lastActivityAt  DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent           Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  policy          WalletPolicy?
+  proposals       PaymentProposal[]
+  transactions    Transaction[]
+  auditEvents     AuditEvent[]
+  securityEvents  SecurityEvent[]
+
+  @@index([userId])
+  @@index([agentId])
+}
+
+model WalletPolicy {
+  id                     String          @id @default(cuid())
+  walletId               String          @unique
+  version                Int             @default(1)
+  maxTransactionUsd      Float           @default(100)
+  dailyLimitUsd          Float           @default(500)
+  weeklyLimitUsd         Float           @default(2500)
+  autoApproveBelowUsd    Float           @default(10)
+  humanApprovalAboveUsd  Float           @default(10)
+  allowedTokensJson      String          @default("[\"USDC\",\"ETH\"]")
+  approvedRecipientsJson String          @default("[]")
+  blockedRecipientsJson  String          @default("[]")
+  approvedContractsJson  String          @default("[]")
+  blockUnlistedRecipients Boolean        @default(true)
+  operatingHoursEnabled  Boolean         @default(false)
+  allowedHoursStart      Int             @default(0)
+  allowedHoursEnd        Int             @default(23)
+  emergencyLock          Boolean         @default(false)
+  updatedByUserId        String?
+  updatedAt              DateTime        @updatedAt
+
+  wallet                 AgentWallet     @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  versions               PolicyVersion[]
+}
+
+model PolicyVersion {
+  id                 String       @id @default(cuid())
+  policyId           String
+  version            Int
+  previousConfigJson String
+  newConfigJson      String
+  changeSummary      String
+  updatedByEmail     String
+  authMethod         String       @default("OWNER_PASSWORD")
+  createdAt          DateTime     @default(now())
+
+  policy             WalletPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([policyId])
+}
+
+model PaymentProposal {
+  id               String         @id @default(cuid())
+  walletId         String
+  agentId          String
+  userId           String
+  requestId        String         @unique
+  nonce            Int
+  amount           String
+  amountUsd        Float
+  token            String         // USDC | ETH
+  recipient        String
+  contractAddress  String?
+  calldataHash     String
+  purpose          String
+  humanIntent      String?
+  network          String         @default("Base")
+  chainId          Int            @default(8453)
+  policyVersion    Int
+  policyDecision   String         // AUTO_APPROVED | HUMAN_APPROVAL_REQUIRED | REJECTED
+  policyChecksJson String         // JSON array of rule evaluation checks
+  reason           String
+  status           String         // PENDING_APPROVAL | APPROVED | REJECTED | EXECUTED | EXPIRED | FAILED
+  payloadHash      String
+  expiresAt        DateTime
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  wallet           AgentWallet    @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  agent            Agent          @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  approval         HumanApproval?
+  transaction      Transaction?
+  auditEvents      AuditEvent[]
+
+  @@unique([walletId, nonce])
+  @@index([userId, status])
+  @@index([walletId])
+}
+
+model HumanApproval {
+  id               String          @id @default(cuid())
+  proposalId       String          @unique
+  userId           String
+  decision         String          // APPROVED | REJECTED
+  authMethod       String          // OWNER_PASSWORD | WEBAUTHN_PASSKEY | WEBAUTHN_SIMULATION
+  signatureDigest  String
+  boundPayloadHash String
+  reason           String?
+  approvedAt       DateTime        @default(now())
+
+  proposal         PaymentProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Transaction {
+  id          String          @id @default(cuid())
+  proposalId  String          @unique
+  walletId    String
+  userId      String
+  txHash      String          @unique
+  network     String          @default("Base")
+  chainId     Int             @default(8453)
+  token       String
+  amount      String
+  amountUsd   Float
+  recipient   String
+  status      String          // PENDING | APPROVED | REJECTED | EXECUTED | FAILED
+  signerType  String          @default("ERC4337_SIMULATED_SIGNER")
+  isSimulated Boolean         @default(true)
+  blockNumber Int?
+  gasUsed     String?
+  executedAt  DateTime?
+  createdAt   DateTime        @default(now())
+
+  proposal    PaymentProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  wallet      AgentWallet     @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([walletId])
+}
+
+model AuditEvent {
+  id               String           @id @default(cuid())
+  userId           String
+  walletId         String?
+  proposalId       String?
+  requestId        String?
+  eventType        String
+  actorType        String           // AI_AGENT | HUMAN_OWNER | POLICY_ENGINE | SECURE_SIGNER | SYSTEM
+  actorId          String
+  humanIntent      String?
+  agentRequestJson String?
+  policyVersion    Int?
+  policyDecision   String?
+  humanDecision    String?
+  signerResult     String?
+  txHash           String?
+  summary          String
+  metadataJson     String?
+  integrityHash    String
+  createdAt        DateTime         @default(now())
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet           AgentWallet?     @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  proposal         PaymentProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([eventType])
+  @@index([proposalId])
+}
+
+model APIKey {
+  id         String    @id @default(cuid())
+  userId     String
+  agentId    String
+  name       String
+  keyPrefix  String
+  keyHash    String    @unique
+  scope      String    @default("PROPOSE_ONLY")
+  status     String    @default("ACTIVE") // ACTIVE | REVOKED
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model SecurityEvent {
+  id            String       @id @default(cuid())
+  userId        String
+  walletId      String?
+  severity      String       // INFO | LOW | MEDIUM | HIGH | CRITICAL
+  category      String
+  title         String
+  description   String
+  blockedAction String?
+  actor         String
+  resolved      Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet        AgentWallet? @relation(fields: [walletId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}

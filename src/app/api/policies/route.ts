@@ -1,0 +1,26 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireOwnerSession } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+
+export async function GET(req: NextRequest) {
+  const auth = await requireOwnerSession(req);
+  if (auth.error || !auth.user) return auth.error!;
+
+  const wallets = await prisma.agentWallet.findMany({
+    where: { userId: auth.user.id },
+    include: {
+      agent: true,
+      policy: {
+        include: {
+          versions: {
+            orderBy: { version: "desc" },
+            take: 20,
+          },
+        },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return NextResponse.json({ wallets });
+}

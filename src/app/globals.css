@@ -1,26 +1,103 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --font-inter-tight: "Inter Tight";
+  --font-inter: "Inter";
+  --font-ibm-plex-mono: "IBM Plex Mono";
+
+  /* Light Fintech Desktop Theme */
+  --bg-main: #f8f8f8;
+  --bg-content: #ffffff;
+  --bg-sidebar: #ffffff;
+  --text-primary: #111111;
+  --text-secondary: #55545a;
+  --text-muted: #92929a;
+  --border-light: #e8e8eb;
+  --nav-selected-bg: #080808;
+  --nav-selected-text: #ffffff;
+
+  /* Dark Wallet Theme */
+  --wallet-bg: #141318;
+  --wallet-bg-secondary: #1c1b23;
+  --wallet-card: #25242d;
+  --wallet-elevated: #302f38;
+  --wallet-yellow: #ffc52f;
+  --wallet-violet: #6254f4;
+  --wallet-text: #ffffff;
+  --wallet-text-secondary: #a6a4ae;
+  --wallet-border: rgba(255, 255, 255, 0.07);
+
+  /* Status Colors */
+  --status-success: #36b88a;
+  --status-pending: #f2b84b;
+  --status-danger: #e96c75;
+  --status-info: #6254f4;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg-main);
+  --color-foreground: var(--text-primary);
+  --font-display: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
+  background-color: #f8f8f8;
+  color: #111111;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #f8f8f8;
+  color: #111111;
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.65;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-ibm-plex-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-label {
+  font-family: var(--font-ibm-plex-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+/* Subtle architectural square grid matching reference */
+.separa-light-grid {
+  background-size: 56px 56px;
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 17, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, 0.03) 1px, transparent 1px);
+}
+
+/* Clean scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(17, 17, 17, 0.16);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 17, 17, 0.3);
 }
