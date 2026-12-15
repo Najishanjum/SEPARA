@@ -59,10 +59,31 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/auth/me");
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user ?? null);
         if (data.user) {
+          setUser(data.user);
           await refreshBadges();
+          return;
         }
+      }
+      // Auto-enter Demo Account view so /dashboard always opens directly without an auth wall
+      const demoLogin = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ demo: true }),
+      });
+      if (demoLogin.ok) {
+        const meRes = await fetch("/api/auth/me");
+        const meData = meRes.ok ? await meRes.json() : { user: null };
+        setUser(
+          meData.user ?? {
+            id: "demo_owner_separa",
+            email: "demo@separa.security",
+            name: "Alex Mercer (Demo Owner)",
+            role: "OWNER",
+            globalEmergencyLock: false,
+          }
+        );
+        await refreshBadges();
       } else {
         setUser(null);
       }
@@ -75,21 +96,46 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/auth/me")
-      .then((res) => (res.ok ? res.json() : { user: null }))
-      .then(async (data) => {
-        if (!active) return;
-        setUser(data.user ?? null);
+    async function initSession() {
+      try {
+        const res = await fetch("/api/auth/me");
+        const data = res.ok ? await res.json() : { user: null };
         if (data.user) {
+          if (!active) return;
+          setUser(data.user);
+          await refreshBadges();
+          return;
+        }
+        // Automatically launch Demo View so visitors see the full dashboard immediately
+        const demoRes = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ demo: true }),
+        });
+        if (!active) return;
+        if (demoRes.ok) {
+          const demoJson = await demoRes.json();
+          const meRes = await fetch("/api/auth/me");
+          const meJson = meRes.ok ? await meRes.json() : { user: null };
+          if (!active) return;
+          setUser(
+            meJson.user ?? {
+              id: demoJson.user?.id || "demo_owner_separa",
+              email: demoJson.user?.email || "demo@separa.security",
+              name: demoJson.user?.name || "Alex Mercer (Demo Owner)",
+              role: "OWNER",
+              globalEmergencyLock: false,
+            }
+          );
           await refreshBadges();
         }
-      })
-      .catch(() => {
+      } catch {
         if (active) setUser(null);
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoadingUser(false);
-      });
+      }
+    }
+    void initSession();
     return () => {
       active = false;
     };

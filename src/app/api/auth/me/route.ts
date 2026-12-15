@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSessionUser, requireOwnerSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditEvent } from "@/lib/audit";
+import { getFallbackState } from "@/lib/demo-store";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -26,42 +27,56 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Invalid profile update." }, { status: 400 });
   }
 
-  const updated = await prisma.user.update({
-    where: { id: auth.user.id },
-    data: {
-      ...(parsed.data.name ? { name: parsed.data.name.trim() } : {}),
-      ...(parsed.data.connectedWeb3Address !== undefined
-        ? { connectedWeb3Address: parsed.data.connectedWeb3Address }
-        : {}),
-      ...(parsed.data.webauthnCredentialId !== undefined
-        ? { webauthnCredentialId: parsed.data.webauthnCredentialId }
-        : {}),
-      ...(parsed.data.webauthnPublicKey !== undefined
-        ? { webauthnPublicKey: parsed.data.webauthnPublicKey }
-        : {}),
-    },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      role: true,
-      webauthnCredentialId: true,
-      connectedWeb3Address: true,
-      globalEmergencyLock: true,
-    },
-  });
+  try {
+    const updated = await prisma.user.update({
+      where: { id: auth.user.id },
+      data: {
+        ...(parsed.data.name ? { name: parsed.data.name.trim() } : {}),
+        ...(parsed.data.connectedWeb3Address !== undefined
+          ? { connectedWeb3Address: parsed.data.connectedWeb3Address }
+          : {}),
+        ...(parsed.data.webauthnCredentialId !== undefined
+          ? { webauthnCredentialId: parsed.data.webauthnCredentialId }
+          : {}),
+        ...(parsed.data.webauthnPublicKey !== undefined
+          ? { webauthnPublicKey: parsed.data.webauthnPublicKey }
+          : {}),
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        webauthnCredentialId: true,
+        connectedWeb3Address: true,
+        globalEmergencyLock: true,
+      },
+    });
 
-  await recordAuditEvent({
-    userId: auth.user.id,
-    eventType: "AUTH_EVENT",
-    actorType: "HUMAN_OWNER",
-    actorId: auth.user.email,
-    summary: parsed.data.webauthnCredentialId
-      ? "Registered WebAuthn / Passkey credential for owner approval channel."
-      : parsed.data.connectedWeb3Address !== undefined
-      ? `Updated connected Web3 address to ${parsed.data.connectedWeb3Address ?? "disconnected"}.`
-      : "Updated owner profile settings.",
-  });
+    await recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "AUTH_EVENT",
+      actorType: "HUMAN_OWNER",
+      actorId: auth.user.email,
+      summary: parsed.data.webauthnCredentialId
+        ? "Registered WebAuthn / Passkey credential for owner approval channel."
+        : parsed.data.connectedWeb3Address !== undefined
+        ? `Updated connected Web3 address to ${parsed.data.connectedWeb3Address ?? "disconnected"}.`
+        : "Updated owner profile settings.",
+    });
 
-  return NextResponse.json({ user: updated });
+    return NextResponse.json({ user: updated });
+  } catch {
+    const fbUser = getFallbackState().users.find((u) => u.id === auth.user!.id);
+    if (fbUser) {
+      if (parsed.data.name) fbUser.name = parsed.data.name.trim();
+      if (parsed.data.connectedWeb3Address !== undefined) {
+        fbUser.connectedWeb3Address = parsed.data.connectedWeb3Address;
+      }
+      if (parsed.data.webauthnCredentialId !== undefined) {
+        fbUser.webauthnCredentialId = parsed.data.webauthnCredentialId;
+      }
+    }
+    return NextResponse.json({ user: auth.user });
+  }
 }

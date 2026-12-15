@@ -5,31 +5,37 @@ import { prisma } from "@/lib/prisma";
 import { generateDeterministicSmartAddress } from "@/lib/crypto";
 import { getWalletSpendingStats } from "@/lib/policy-engine";
 import { recordAuditEvent } from "@/lib/audit";
+import { getFallbackDashboard, getFallbackState } from "@/lib/demo-store";
 
 export async function GET(req: NextRequest) {
   const auth = await requireOwnerSession(req);
   if (auth.error || !auth.user) return auth.error!;
 
-  const wallets = await prisma.agentWallet.findMany({
-    where: { userId: auth.user.id },
-    include: { agent: true, policy: true },
-    orderBy: { createdAt: "desc" },
-  });
+  try {
+    const wallets = await prisma.agentWallet.findMany({
+      where: { userId: auth.user.id },
+      include: { agent: true, policy: true },
+      orderBy: { createdAt: "desc" },
+    });
 
-  const enriched = await Promise.all(
-    wallets.map(async (w) => {
-      const stats = await getWalletSpendingStats(w.id);
-      const dailyLimit = w.policy?.dailyLimitUsd ?? 0;
-      return {
-        ...w,
-        spentTodayUsd: stats.spentTodayUsd,
-        spentWeekUsd: stats.spentWeekUsd,
-        dailyRemainingUsd: Math.max(0, dailyLimit - stats.spentTodayUsd),
-      };
-    })
-  );
+    const enriched = await Promise.all(
+      wallets.map(async (w) => {
+        const stats = await getWalletSpendingStats(w.id);
+        const dailyLimit = w.policy?.dailyLimitUsd ?? 0;
+        return {
+          ...w,
+          spentTodayUsd: stats.spentTodayUsd,
+          spentWeekUsd: stats.spentWeekUsd,
+          dailyRemainingUsd: Math.max(0, dailyLimit - stats.spentTodayUsd),
+        };
+      })
+    );
 
-  return NextResponse.json({ wallets: enriched });
+    return NextResponse.json({ wallets: enriched });
+  } catch {
+    const fb = getFallbackDashboard(auth.user);
+    return NextResponse.json({ wallets: fb.wallets });
+  }
 }
 
 const createWalletSchema = z.object({
@@ -67,81 +73,134 @@ export async function POST(req: NextRequest) {
     `${auth.user.id}:${data.name}:${Date.now()}:${Math.random()}`
   );
 
-  const created = await prisma.$transaction(async (tx) => {
-    const agent = await tx.agent.create({
-      data: {
-        userId: auth.user!.id,
-        name: data.agentName.trim(),
-        description: data.agentDescription.trim(),
-        framework: data.framework,
-        status: "ACTIVE",
-      },
-    });
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const agent = await tx.agent.create({
+        data: {
+          userId: auth.user!.id,
+          name: data.agentName.trim(),
+          description: data.agentDescription.trim(),
+          framework: data.framework,
+          status: "ACTIVE",
+        },
+      });
 
-    const wallet = await tx.agentWallet.create({
-      data: {
-        userId: auth.user!.id,
-        agentId: agent.id,
-        name: data.name.trim(),
-        description: data.description.trim(),
-        address,
-        network: data.network,
-        chainId,
-        status: "ACTIVE",
-        usdcBalance: data.initialUsdc,
-        ethBalance: data.initialEth,
-        lockedUsdc: 0,
-        isDemo: true,
-      },
-    });
+      const wallet = await tx.agentWallet.create({
+        data: {
+          userId: auth.user!.id,
+          agentId: agent.id,
+          name: data.name.trim(),
+          description: data.description.trim(),
+          address,
+          network: data.network,
+          chainId,
+          status: "ACTIVE",
+          usdcBalance: data.initialUsdc,
+          ethBalance: data.initialEth,
+          lockedUsdc: 0,
+          isDemo: true,
+        },
+      });
 
-    const policy = await tx.walletPolicy.create({
-      data: {
-        walletId: wallet.id,
-        version: 1,
-        maxTransactionUsd: data.maxTransactionUsd,
-        dailyLimitUsd: data.dailyLimitUsd,
-        weeklyLimitUsd: data.dailyLimitUsd * 5,
-        autoApproveBelowUsd: data.autoApproveBelowUsd,
-        humanApprovalAboveUsd: data.autoApproveBelowUsd,
-        allowedTokensJson: JSON.stringify(data.allowedTokens),
-        approvedRecipientsJson: JSON.stringify(data.approvedRecipients),
-        blockedRecipientsJson: JSON.stringify([]),
-        approvedContractsJson: JSON.stringify(["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"]),
-        blockUnlistedRecipients: data.approvedRecipients.length > 0,
-        updatedByUserId: auth.user!.id,
-      },
-    });
-
-    await tx.policyVersion.create({
-      data: {
-        policyId: policy.id,
-        version: 1,
-        previousConfigJson: JSON.stringify({}),
-        newConfigJson: JSON.stringify({
+      const policy = await tx.walletPolicy.create({
+        data: {
+          walletId: wallet.id,
+          version: 1,
           maxTransactionUsd: data.maxTransactionUsd,
           dailyLimitUsd: data.dailyLimitUsd,
+          weeklyLimitUsd: data.dailyLimitUsd * 5,
           autoApproveBelowUsd: data.autoApproveBelowUsd,
-          allowedTokens: data.allowedTokens,
-        }),
-        changeSummary: "Initial policy provisioned at ERC-4337 wallet creation.",
-        updatedByEmail: auth.user!.email,
-        authMethod: "OWNER_SESSION",
-      },
+          humanApprovalAboveUsd: data.autoApproveBelowUsd,
+          allowedTokensJson: JSON.stringify(data.allowedTokens),
+          approvedRecipientsJson: JSON.stringify(data.approvedRecipients),
+          blockedRecipientsJson: JSON.stringify([]),
+          approvedContractsJson: JSON.stringify(["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"]),
+          blockUnlistedRecipients: data.approvedRecipients.length > 0,
+          updatedByUserId: auth.user!.id,
+        },
+      });
+
+      await tx.policyVersion.create({
+        data: {
+          policyId: policy.id,
+          version: 1,
+          previousConfigJson: JSON.stringify({}),
+          newConfigJson: JSON.stringify({
+            maxTransactionUsd: data.maxTransactionUsd,
+            dailyLimitUsd: data.dailyLimitUsd,
+            autoApproveBelowUsd: data.autoApproveBelowUsd,
+            allowedTokens: data.allowedTokens,
+          }),
+          changeSummary: "Initial policy provisioned at ERC-4337 wallet creation.",
+          updatedByEmail: auth.user!.email,
+          authMethod: "OWNER_SESSION",
+        },
+      });
+
+      return { agent, wallet, policy };
     });
 
-    return { agent, wallet, policy };
-  });
+    await recordAuditEvent({
+      userId: auth.user.id,
+      walletId: created.wallet.id,
+      eventType: "WALLET_CREATED",
+      actorType: "HUMAN_OWNER",
+      actorId: auth.user.email,
+      policyVersion: 1,
+      summary: `Provisioned Agent Wallet "${created.wallet.name}" (${created.wallet.address.slice(0, 10)}...) on ${created.wallet.network}.`,
+    });
 
-  await recordAuditEvent({
-    userId: auth.user.id,
-    walletId: created.wallet.id,
-    eventType: "WALLET_CREATED",
-    actorType: "HUMAN_OWNER",
-    actorId: auth.user.email,
-    policyVersion: 1,
-    summary: `Provisioned Agent Wallet "${created.wallet.name}" (${created.wallet.address.slice(0, 10)}...) on ${created.wallet.network}.`,
-  });
-
-  return NextResponse.json({ wallet: created.wallet, agent: created.agent, policy: created.policy });
+    return NextResponse.json({ wallet: created.wallet, agent: created.agent, policy: created.policy });
+  } catch {
+    const state = getFallbackState();
+    const agent = {
+      id: `ag_${Date.now()}`,
+      userId: auth.user.id,
+      name: data.agentName.trim(),
+      description: data.agentDescription.trim(),
+      framework: data.framework,
+      status: "ACTIVE",
+    };
+    const policy = {
+      id: `pol_${Date.now()}`,
+      version: 1,
+      maxTransactionUsd: data.maxTransactionUsd,
+      dailyLimitUsd: data.dailyLimitUsd,
+      weeklyLimitUsd: data.dailyLimitUsd * 5,
+      autoApproveBelowUsd: data.autoApproveBelowUsd,
+      humanApprovalAboveUsd: data.autoApproveBelowUsd,
+      allowedTokensJson: JSON.stringify(data.allowedTokens),
+      approvedRecipientsJson: JSON.stringify(data.approvedRecipients),
+      blockedRecipientsJson: JSON.stringify([]),
+      approvedContractsJson: JSON.stringify(["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"]),
+      blockUnlistedRecipients: data.approvedRecipients.length > 0,
+      operatingHoursEnabled: false,
+      allowedHoursStart: 0,
+      allowedHoursEnd: 23,
+      emergencyLock: false,
+      versions: [],
+    };
+    const wallet = {
+      id: `wal_${Date.now()}`,
+      userId: auth.user.id,
+      agentId: agent.id,
+      name: data.name.trim(),
+      description: data.description.trim(),
+      address,
+      network: data.network,
+      chainId,
+      status: "ACTIVE",
+      usdcBalance: data.initialUsdc,
+      ethBalance: data.initialEth,
+      lockedUsdc: 0,
+      isDemo: true,
+      lastActivityAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      agent,
+      policy,
+    };
+    state.agents.push(agent);
+    state.wallets.unshift(wallet);
+    return NextResponse.json({ wallet, agent, policy });
+  }
 }
