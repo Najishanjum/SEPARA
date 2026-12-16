@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/crypto";
 import { seedUserWorkspace } from "@/lib/seed";
 import { findOrCreateFallbackUser } from "@/lib/demo-store";
+import { createSupabaseServiceClient } from "@/lib/supabase/server";
 
 export interface SyncedAppUser {
   id: string;
@@ -84,6 +85,27 @@ export async function syncSupabaseUserToApp(params: {
       fallbackMode: false,
     };
   } catch {
+    // If Prisma DATABASE_URL isn't set yet, still sync public."User" via Supabase Service Role HTTPS
+    try {
+      const sbAdmin = createSupabaseServiceClient();
+      if (sbAdmin) {
+        await sbAdmin.from("User").upsert(
+          {
+            id: params.supabaseUserId,
+            supabaseUserId: params.supabaseUserId,
+            email,
+            name: displayName,
+            passwordHash: "SUPABASE_MANAGED",
+            role: "OWNER",
+            updatedAt: new Date().toISOString(),
+          },
+          { onConflict: "email" }
+        );
+      }
+    } catch {
+      // Ignore if service role key missing or table not created
+    }
+
     const fbUser = findOrCreateFallbackUser(
       email,
       displayName,
