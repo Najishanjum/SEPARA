@@ -6,6 +6,10 @@ import { recordSecurityEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
+import {
+  verifyFirebaseIdToken,
+  verifyFirebasePasswordWithIdentityToolkit,
+} from "@/lib/firebase/admin";
 
 export const SESSION_COOKIE_NAME = "separa_session";
 
@@ -14,12 +18,18 @@ export async function setSessionCookie(user: {
   email: string;
   name: string;
   role: string;
+  authProvider?: "FIREBASE" | "SUPABASE" | "LOCAL" | "DEMO";
+  firebaseUid?: string;
+  signInProvider?: string;
 }) {
   const token = signSessionToken({
     userId: user.id,
     email: user.email,
     name: user.name,
     role: user.role,
+    ...(user.authProvider ? { authProvider: user.authProvider } : {}),
+    ...(user.firebaseUid ? { firebaseUid: user.firebaseUid } : {}),
+    ...(user.signInProvider ? { signInProvider: user.signInProvider } : {}),
   });
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, token, {
@@ -56,7 +66,14 @@ export async function getSessionUser() {
           createdAt: true,
         },
       });
-      if (user) return user;
+      if (user) {
+        return {
+          ...user,
+          authProvider: payload.authProvider,
+          firebaseUid: payload.firebaseUid,
+          signInProvider: payload.signInProvider,
+        };
+      }
     } catch {
       // Fallback when database is not provisioned (e.g. Vercel preview without Postgres)
     }
@@ -72,6 +89,9 @@ export async function getSessionUser() {
       connectedWeb3Address: fbUser?.connectedWeb3Address ?? null,
       globalEmergencyLock: fbUser?.globalEmergencyLock ?? false,
       createdAt: fbUser?.createdAt ? new Date(fbUser.createdAt) : new Date(),
+      authProvider: payload.authProvider,
+      firebaseUid: payload.firebaseUid,
+      signInProvider: payload.signInProvider,
     };
   }
 
@@ -152,14 +172,55 @@ export async function requireOwnerSession(req: NextRequest) {
 
 export async function verifyOwnerReauthentication(params: {
   userId: string;
+  userEmail?: string;
   password?: string;
-  authMode?: "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION";
+  authMode?:
+    | "OWNER_PASSWORD"
+    | "WEBAUTHN_PASSKEY"
+    | "WEBAUTHN_SIMULATION"
+    | "FIREBASE_REAUTH";
+  firebaseIdToken?: string;
   webauthnAssertion?: {
     credentialId?: string;
     challenge?: string;
   };
-}): Promise<{ ok: boolean; authMethod: "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION"; error?: string }> {
-  let targetEmail: string | undefined;
+}): Promise<{
+  ok: boolean;
+  authMethod:
+    | "OWNER_PASSWORD"
+    | "WEBAUTHN_PASSKEY"
+    | "WEBAUTHN_SIMULATION"
+    | "FIREBASE_REAUTH";
+  error?: string;
+}> {
+  let targetEmail: string | undefined = params.userEmail;
+
+  if (params.authMode === "FIREBASE_REAUTH") {
+    if (!params.firebaseIdToken) {
+      return {
+        ok: false,
+        authMethod: "FIREBASE_REAUTH",
+        error: "Fresh Firebase verification token is required.",
+      };
+    }
+    try {
+      const verified = await verifyFirebaseIdToken(params.firebaseIdToken, true);
+      if (targetEmail && verified.email !== targetEmail.toLowerCase().trim()) {
+        return {
+          ok: false,
+          authMethod: "FIREBASE_REAUTH",
+          error: "Authenticated Firebase account does not match current SEPARA owner.",
+        };
+      }
+      return { ok: true, authMethod: "FIREBASE_REAUTH" };
+    } catch (err) {
+      return {
+        ok: false,
+        authMethod: "FIREBASE_REAUTH",
+        error: err instanceof Error ? err.message : "Firebase re-authentication failed.",
+      };
+    }
+  }
 
   try {
     const dbUser = await prisma.user.findUnique({
@@ -186,6 +247,7 @@ export async function verifyOwnerReauthentication(params: {
       if (
         params.password &&
         dbUser.passwordHash !== "SUPABASE_MANAGED" &&
+        dbUser.passwordHash !== "FIREBASE_MANAGED" &&
         verifyPassword(params.password, dbUser.passwordHash)
       ) {
         return {
@@ -194,22 +256,31 @@ export async function verifyOwnerReauthentication(params: {
         };
       }
 
-      if (
-        params.password &&
-        isSupabaseConfigured() &&
-        dbUser.email !== "demo@separa.security"
-      ) {
-        const supabase = await createSupabaseServerClient();
-        if (supabase) {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: dbUser.email,
-            password: params.password,
-          });
-          if (!error && data.user) {
-            return {
-              ok: true,
-              authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
-            };
+      if (params.password && dbUser.email !== "demo@separa.security") {
+        const firebaseValid = await verifyFirebasePasswordWithIdentityToolkit(
+          dbUser.email,
+          params.password
+        );
+        if (firebaseValid) {
+          return {
+            ok: true,
+            authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+          };
+        }
+
+        if (isSupabaseConfigured()) {
+          const supabase = await createSupabaseServerClient();
+          if (supabase) {
+            const { data, error } = await supabase.auth.signInWithPassword({
+              email: dbUser.email,
+              password: params.password,
+            });
+            if (!error && data.user) {
+              return {
+                ok: true,
+                authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+              };
+            }
           }
         }
       }
@@ -232,6 +303,7 @@ export async function verifyOwnerReauthentication(params: {
     fbUser &&
     params.password &&
     fbUser.passwordHash !== "SUPABASE_MANAGED" &&
+    fbUser.passwordHash !== "FIREBASE_MANAGED" &&
     verifyPassword(params.password, fbUser.passwordHash);
 
   if (validDemoPass || validUserPass) {
@@ -241,23 +313,36 @@ export async function verifyOwnerReauthentication(params: {
     };
   }
 
-  if (params.password && isSupabaseConfigured() && targetEmail && targetEmail !== "demo@separa.security") {
-    try {
-      const supabase = await createSupabaseServerClient();
-      if (supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: targetEmail,
-          password: params.password,
-        });
-        if (!error && data.user) {
-          return {
-            ok: true,
-            authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
-          };
+  if (params.password && targetEmail && targetEmail !== "demo@separa.security") {
+    const firebaseValid = await verifyFirebasePasswordWithIdentityToolkit(
+      targetEmail,
+      params.password
+    );
+    if (firebaseValid) {
+      return {
+        ok: true,
+        authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+      };
+    }
+
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = await createSupabaseServerClient();
+        if (supabase) {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: targetEmail,
+            password: params.password,
+          });
+          if (!error && data.user) {
+            return {
+              ok: true,
+              authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+            };
+          }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   }
 

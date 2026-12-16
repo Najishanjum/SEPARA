@@ -20,6 +20,8 @@
     "@supabase/supabase-js": "^2.120.1",
     "@tanstack/react-query": "^5.108.7",
     "clsx": "^2.1.1",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
     "framer-motion": "^15.0.2",
     "lucide-react": "^1.91.0",
     "next": "16.5.1",

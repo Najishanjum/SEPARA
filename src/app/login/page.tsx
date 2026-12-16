@@ -9,6 +9,35 @@ import { WaveBackground } from "@/components/layout/WaveBackground";
 import { SeparaLogo } from "@/components/ui/separa-logo";
 import { ActionButton } from "@/components/ui/buttons";
 import { useToast } from "@/components/providers";
+import {
+  formatFirebaseAuthError,
+  isFirebaseClientConfigured,
+  signInWithFirebaseEmail,
+  signInWithFirebaseGoogle,
+} from "@/lib/firebase/client";
+
+function GoogleIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,9 +45,13 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [supabaseConfigured, setSupabaseConfigured] = useState<boolean | null>(null);
+  const [authStatus, setAuthStatus] = useState<{
+    firebaseConfigured: boolean;
+    supabaseConfigured: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -26,8 +59,11 @@ export default function LoginPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active) return;
-        if (data && typeof data.supabaseConfigured === "boolean") {
-          setSupabaseConfigured(data.supabaseConfigured);
+        if (data) {
+          setAuthStatus({
+            firebaseConfigured: Boolean(data.firebaseConfigured),
+            supabaseConfigured: Boolean(data.supabaseConfigured),
+          });
         }
         const params = new URLSearchParams(window.location.search);
         const errParam = params.get("error");
@@ -45,11 +81,63 @@ export default function LoginPage() {
     };
   }, []);
 
+  async function exchangeFirebaseToken(idToken: string, name?: string | null) {
+    const res = await fetch("/api/auth/firebase", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        idToken,
+        name: name || undefined,
+        seedSandbox: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Firebase backend verification failed.");
+    toast({
+      title: "Signed in with Firebase Auth",
+      description:
+        data.signInProvider === "google.com"
+          ? "Google session verified and linked to your SEPARA vault."
+          : "Owner session verified.",
+      tone: "success",
+    });
+    router.push("/dashboard");
+    router.refresh();
+  }
+
+  async function handleGoogleLogin() {
+    setError(null);
+    if (!isFirebaseClientConfigured()) {
+      setError("Firebase Client SDK environment variables are not configured in this environment.");
+      return;
+    }
+    setGoogleLoading(true);
+    try {
+      const { user, idToken } = await signInWithFirebaseGoogle();
+      await exchangeFirebaseToken(idToken, user.displayName);
+    } catch (err) {
+      setError(formatFirebaseAuthError(err));
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
+      const useFirebase =
+        isFirebaseClientConfigured() &&
+        email.toLowerCase().trim() !== "demo@separa.security" &&
+        (authStatus === null || authStatus.firebaseConfigured);
+
+      if (useFirebase) {
+        const { user, idToken } = await signInWithFirebaseEmail(email, password);
+        await exchangeFirebaseToken(idToken, user.displayName);
+        return;
+      }
+
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -67,7 +155,7 @@ export default function LoginPage() {
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+      setError(formatFirebaseAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -125,16 +213,22 @@ export default function LoginPage() {
               <Lock className="w-3 h-3" />
               Human Owner Channel
             </div>
-            {supabaseConfigured !== null && (
+            {authStatus !== null && (
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono-tabular uppercase tracking-wider ${
-                  supabaseConfigured
+                  authStatus.firebaseConfigured
                     ? "bg-[#36B88A]/10 border-[#36B88A]/30 text-[#1D855F]"
+                    : authStatus.supabaseConfigured
+                    ? "bg-[#6254F4]/10 border-[#6254F4]/30 text-[#5243E8]"
                     : "bg-[#F2B84B]/12 border-[#F2B84B]/30 text-[#9A6B13]"
                 }`}
               >
                 <Database className="w-3 h-3" />
-                {supabaseConfigured ? "Supabase Auth Live" : "Local / Fallback Auth"}
+                {authStatus.firebaseConfigured
+                  ? "Firebase Auth Live"
+                  : authStatus.supabaseConfigured
+                  ? "Supabase Auth Live"
+                  : "Local / Fallback Auth"}
               </div>
             )}
           </div>
@@ -144,6 +238,22 @@ export default function LoginPage() {
           <p className="text-sm text-[#55545A]">
             Access isolated policy governance, human approvals, and signer controls.
           </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleGoogleLogin}
+          disabled={googleLoading || loading || demoLoading}
+          className="w-full h-11 rounded-full bg-[#F8F8F8] hover:bg-[#EFEFF2] border border-[#E8E8EB] text-sm font-medium text-[#111111] flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 cursor-pointer"
+        >
+          <GoogleIcon />
+          <span>{googleLoading ? "Connecting Google..." : "Continue with Google"}</span>
+        </button>
+
+        <div className="relative flex items-center">
+          <div className="flex-grow border-t border-[#E8E8EB]" />
+          <span className="px-3 meta-label text-[#92929A]">OR EMAIL</span>
+          <div className="flex-grow border-t border-[#E8E8EB]" />
         </div>
 
         <form onSubmit={handleLogin} className="space-y-4">

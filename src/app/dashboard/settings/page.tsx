@@ -12,7 +12,7 @@ import { useToast } from "@/components/providers";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { user, authProvider, supabaseConfigured, refreshSession, signOut } = useDashboard();
+  const { user, authProvider, signInProvider, supabaseConfigured, firebaseConfigured, refreshSession, signOut } = useDashboard();
   const { toast } = useToast();
 
   const [draftName, setDraftName] = useState<string | null>(null);
@@ -221,10 +221,16 @@ export default function SettingsPage() {
               Authentication Session
             </h2>
             <span className="meta-label px-2.5 py-0.5 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A]">
-              {authProvider === "SUPABASE"
+              {authProvider === "FIREBASE"
+                ? signInProvider === "google.com"
+                  ? "FIREBASE · GOOGLE"
+                  : "FIREBASE AUTH"
+                : authProvider === "SUPABASE"
                 ? "SUPABASE AUTH"
                 : authProvider === "DEMO"
                 ? "DEMO SANDBOX"
+                : firebaseConfigured
+                ? "FIREBASE READY"
                 : supabaseConfigured
                 ? "SUPABASE READY"
                 : "LOCAL FALLBACK"}
@@ -273,10 +279,16 @@ export default function SettingsPage() {
               Authentication Session
             </h2>
             <span className="meta-label px-2.5 py-0.5 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A]">
-              {authProvider === "SUPABASE"
+              {authProvider === "FIREBASE"
+                ? signInProvider === "google.com"
+                  ? "FIREBASE · GOOGLE"
+                  : "FIREBASE AUTH"
+                : authProvider === "SUPABASE"
                 ? "SUPABASE AUTH"
                 : authProvider === "DEMO"
                 ? "DEMO SANDBOX"
+                : firebaseConfigured
+                ? "FIREBASE READY"
                 : supabaseConfigured
                 ? "SUPABASE READY"
                 : "LOCAL FALLBACK"}

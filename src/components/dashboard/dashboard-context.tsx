@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { signOutFirebase } from "@/lib/firebase/client";
 
 export interface DashboardUser {
   id: string;
@@ -12,13 +13,15 @@ export interface DashboardUser {
   globalEmergencyLock: boolean;
 }
 
-export type AuthProviderMode = "DEMO" | "SUPABASE" | "LOCAL" | null;
+export type AuthProviderMode = "FIREBASE" | "DEMO" | "SUPABASE" | "LOCAL" | null;
 
 interface DashboardContextValue {
   user: DashboardUser | null;
   loadingUser: boolean;
   supabaseConfigured: boolean;
+  firebaseConfigured: boolean;
   authProvider: AuthProviderMode;
+  signInProvider: string | null;
   selectedNetwork: "Base" | "Base Sepolia";
   setSelectedNetwork: (net: "Base" | "Base Sepolia") => void;
   pendingApprovalsCount: number;
@@ -31,7 +34,9 @@ const DashboardContext = createContext<DashboardContextValue>({
   user: null,
   loadingUser: true,
   supabaseConfigured: false,
+  firebaseConfigured: false,
   authProvider: null,
+  signInProvider: null,
   selectedNetwork: "Base",
   setSelectedNetwork: () => {},
   pendingApprovalsCount: 0,
@@ -48,7 +53,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<DashboardUser | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [firebaseConfigured, setFirebaseConfigured] = useState(false);
   const [authProvider, setAuthProvider] = useState<AuthProviderMode>(null);
+  const [signInProvider, setSignInProvider] = useState<string | null>(null);
   const [selectedNetwork, setSelectedNetwork] = useState<"Base" | "Base Sepolia">("Base");
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
@@ -70,7 +77,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setSupabaseConfigured(Boolean(data.supabaseConfigured));
+        setFirebaseConfigured(Boolean(data.firebaseConfigured));
         setAuthProvider(data.authProvider ?? null);
+        setSignInProvider(data.signInProvider ?? null);
         if (data.user) {
           setUser(data.user);
           await refreshBadges();
@@ -87,7 +96,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const meRes = await fetch("/api/auth/me");
         const meData = meRes.ok ? await meRes.json() : { user: null };
         setSupabaseConfigured(Boolean(meData.supabaseConfigured));
+        setFirebaseConfigured(Boolean(meData.firebaseConfigured));
         setAuthProvider(meData.authProvider ?? "DEMO");
+        setSignInProvider(meData.signInProvider ?? null);
         setUser(
           meData.user ?? {
             id: "demo_owner_separa",
@@ -109,9 +120,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   }, [refreshBadges]);
 
   const signOut = useCallback(async () => {
+    await signOutFirebase();
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
     setAuthProvider(null);
+    setSignInProvider(null);
     setPendingApprovalsCount(0);
   }, []);
 
@@ -123,7 +136,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const data = res.ok ? await res.json() : { user: null };
         if (!active) return;
         setSupabaseConfigured(Boolean(data.supabaseConfigured));
+        setFirebaseConfigured(Boolean(data.firebaseConfigured));
         setAuthProvider(data.authProvider ?? null);
+        setSignInProvider(data.signInProvider ?? null);
         if (data.user) {
           setUser(data.user);
           await refreshBadges();
@@ -142,7 +157,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           const meJson = meRes.ok ? await meRes.json() : { user: null };
           if (!active) return;
           setSupabaseConfigured(Boolean(meJson.supabaseConfigured));
+          setFirebaseConfigured(Boolean(meJson.firebaseConfigured));
           setAuthProvider(meJson.authProvider ?? "DEMO");
+          setSignInProvider(meJson.signInProvider ?? null);
           setUser(
             meJson.user ?? {
               id: demoJson.user?.id || "demo_owner_separa",
@@ -172,7 +189,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         user,
         loadingUser,
         supabaseConfigured,
+        firebaseConfigured,
         authProvider,
+        signInProvider,
         selectedNetwork,
         setSelectedNetwork,
         pendingApprovalsCount,

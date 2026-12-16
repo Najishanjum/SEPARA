@@ -51,7 +51,10 @@ const lockSchema = z.object({
   locked: z.boolean(),
   walletId: z.string().optional(),
   password: z.string().optional(),
-  authMode: z.enum(["OWNER_PASSWORD", "WEBAUTHN_PASSKEY", "WEBAUTHN_SIMULATION"]).optional(),
+  firebaseIdToken: z.string().optional(),
+  authMode: z
+    .enum(["OWNER_PASSWORD", "WEBAUTHN_PASSKEY", "WEBAUTHN_SIMULATION", "FIREBASE_REAUTH"])
+    .optional(),
   webauthnAssertion: z
     .object({
       credentialId: z.string().optional(),
@@ -72,8 +75,10 @@ export async function POST(req: NextRequest) {
 
   const reauth = await verifyOwnerReauthentication({
     userId: auth.user.id,
+    userEmail: auth.user.email,
     password: parsed.data.password,
     authMode: parsed.data.authMode,
+    firebaseIdToken: parsed.data.firebaseIdToken,
     webauthnAssertion: parsed.data.webauthnAssertion,
   });
 

@@ -40,6 +40,9 @@ export interface SessionPayload {
   email: string;
   name: string;
   role: string;
+  authProvider?: "FIREBASE" | "SUPABASE" | "LOCAL" | "DEMO";
+  firebaseUid?: string;
+  signInProvider?: string;
   exp: number;
 }
 

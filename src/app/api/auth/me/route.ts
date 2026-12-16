@@ -5,15 +5,28 @@ import { prisma } from "@/lib/prisma";
 import { recordAuditEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET() {
   const user = await getSessionUser();
   const supabaseConfigured = isSupabaseConfigured();
+  const firebaseClientConfigured = Boolean(
+    process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
+      process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN &&
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
+      process.env.NEXT_PUBLIC_FIREBASE_APP_ID
+  );
+  const firebaseConfigured = firebaseClientConfigured && isFirebaseAdminConfigured();
+
   const authProvider = !user
     ? null
     : user.email === DEMO_EMAIL
     ? "DEMO"
+    : user.authProvider
+    ? user.authProvider
+    : firebaseConfigured
+    ? "FIREBASE"
     : supabaseConfigured
     ? "SUPABASE"
     : "LOCAL";
@@ -21,7 +34,10 @@ export async function GET() {
   return NextResponse.json({
     user,
     supabaseConfigured,
+    firebaseConfigured,
+    firebaseClientConfigured,
     authProvider,
+    signInProvider: user?.signInProvider ?? null,
   });
 }
 

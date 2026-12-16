@@ -2,12 +2,21 @@
 
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ShieldCheck, Fingerprint, KeyRound, X, AlertCircle } from "lucide-react";
+import { ShieldCheck, Fingerprint, KeyRound, X, AlertCircle, Globe } from "lucide-react";
 import { ActionButton } from "@/components/ui/buttons";
+import {
+  isFirebaseClientConfigured,
+  reauthenticateWithFirebaseGoogle,
+} from "@/lib/firebase/client";
 
 export interface OwnerAuthResult {
   password?: string;
-  authMode: "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION";
+  firebaseIdToken?: string;
+  authMode:
+    | "OWNER_PASSWORD"
+    | "WEBAUTHN_PASSKEY"
+    | "WEBAUTHN_SIMULATION"
+    | "FIREBASE_REAUTH";
   webauthnAssertion?: {
     credentialId?: string;
     challenge?: string;
@@ -38,13 +47,14 @@ export function OwnerAuthModal({
   children?: React.ReactNode;
 }) {
   const [authMode, setAuthMode] = useState<
-    "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION"
+    "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION" | "FIREBASE_REAUTH"
   >("OWNER_PASSWORD");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const isDemoUser = userEmail === "demo@separa.security";
+  const firebaseAvailable = isFirebaseClientConfigured() && !isDemoUser;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -82,6 +92,12 @@ export function OwnerAuthModal({
             credentialId: assertion.id,
             challenge: challengeHex,
           },
+        });
+      } else if (authMode === "FIREBASE_REAUTH") {
+        const firebaseIdToken = await reauthenticateWithFirebaseGoogle();
+        await onConfirm({
+          authMode: "FIREBASE_REAUTH",
+          firebaseIdToken,
         });
       } else {
         if (!password.trim()) {
@@ -156,12 +172,15 @@ export function OwnerAuthModal({
                 <label className="meta-label text-[#92929A] block">
                   Verification Channel
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className={`grid gap-2 ${firebaseAvailable ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
                   {(
                     [
                       { id: "OWNER_PASSWORD", label: "Password", icon: KeyRound },
                       { id: "WEBAUTHN_SIMULATION", label: "Passkey Sim", icon: Fingerprint },
                       { id: "WEBAUTHN_PASSKEY", label: "WebAuthn", icon: Fingerprint },
+                      ...(firebaseAvailable
+                        ? [{ id: "FIREBASE_REAUTH" as const, label: "Google", icon: Globe }]
+                        : []),
                     ] as const
                   ).map((mode) => {
                     const Icon = mode.icon;
@@ -193,7 +212,11 @@ export function OwnerAuthModal({
                 </div>
               )}
 
-              {authMode === "WEBAUTHN_PASSKEY" ? (
+              {authMode === "FIREBASE_REAUTH" ? (
+                <div className="rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] p-3.5 text-xs text-[#55545A]">
+                  Re-authenticate via Google popup (<strong className="text-[#111111]">{userEmail}</strong>) to issue a fresh Firebase ID token for this owner action.
+                </div>
+              ) : authMode === "WEBAUTHN_PASSKEY" ? (
                 <div className="rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] p-3.5 text-xs text-[#55545A]">
                   {hasPasskey ? (
                     <span>

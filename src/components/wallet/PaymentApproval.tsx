@@ -9,11 +9,17 @@ import {
   AlertCircle,
   CheckCircle2,
   X,
+  Globe,
 } from "lucide-react";
 import { ActionButton } from "@/components/ui/buttons";
 import { ApprovalTimeline, AUTHORIZATION_STEPS } from "@/components/wallet/ApprovalTimeline";
 import { formatUsd, shortenAddress } from "@/lib/utils";
 import type { ProposalDetailRecord } from "@/components/dashboard/transaction-drawer";
+import {
+  formatFirebaseAuthError,
+  isFirebaseClientConfigured,
+  reauthenticateWithFirebaseGoogle,
+} from "@/lib/firebase/client";
 
 interface PaymentApprovalProps {
   proposal: ProposalDetailRecord;
@@ -34,7 +40,7 @@ export function PaymentApprovalFlow({
   const [checkReviewed, setCheckReviewed] = useState(false);
   const [checkIrreversible, setCheckIrreversible] = useState(false);
   const [authMode, setAuthMode] = useState<
-    "OWNER_PASSWORD" | "WEBAUTHN_SIMULATION" | "WEBAUTHN_PASSKEY"
+    "OWNER_PASSWORD" | "WEBAUTHN_SIMULATION" | "WEBAUTHN_PASSKEY" | "FIREBASE_REAUTH"
   >("OWNER_PASSWORD");
   const [password, setPassword] = useState("");
   const [rejecting, setRejecting] = useState(false);
@@ -47,6 +53,7 @@ export function PaymentApprovalFlow({
   } | null>(null);
 
   const isDemoUser = userEmail === "demo@separa.security";
+  const firebaseAvailable = isFirebaseClientConfigured() && !isDemoUser;
 
   async function handleApprove() {
     setError(null);
@@ -56,6 +63,7 @@ export function PaymentApprovalFlow({
     }
 
     let webauthnAssertion: { credentialId?: string; challenge?: string } | undefined;
+    let firebaseIdToken: string | undefined;
 
     if (authMode === "WEBAUTHN_PASSKEY") {
       if (!hasPasskey || typeof window === "undefined" || !window.PublicKeyCredential) {
@@ -79,6 +87,13 @@ export function PaymentApprovalFlow({
         return;
       }
       webauthnAssertion = { credentialId: assertion.id, challenge: challengeHex };
+    } else if (authMode === "FIREBASE_REAUTH") {
+      try {
+        firebaseIdToken = await reauthenticateWithFirebaseGoogle();
+      } catch (err) {
+        setError(formatFirebaseAuthError(err));
+        return;
+      }
     } else if (!password.trim()) {
       setError("Owner password is required for cryptographic binding.");
       return;
@@ -100,6 +115,7 @@ export function PaymentApprovalFlow({
           decision: "APPROVED",
           authMode,
           password: password || undefined,
+          firebaseIdToken,
           webauthnAssertion,
         }),
       });
@@ -131,7 +147,15 @@ export function PaymentApprovalFlow({
 
   async function handleReject() {
     setError(null);
-    if (!password.trim() && authMode !== "WEBAUTHN_PASSKEY") {
+    let firebaseIdToken: string | undefined;
+    if (authMode === "FIREBASE_REAUTH") {
+      try {
+        firebaseIdToken = await reauthenticateWithFirebaseGoogle();
+      } catch (err) {
+        setError(formatFirebaseAuthError(err));
+        return;
+      }
+    } else if (!password.trim() && authMode !== "WEBAUTHN_PASSKEY") {
       setError("Enter owner password to confirm rejection.");
       return;
     }
@@ -144,6 +168,7 @@ export function PaymentApprovalFlow({
           decision: "REJECTED",
           authMode,
           password: password || undefined,
+          firebaseIdToken,
           reason: "Rejected by human owner in Approval Center.",
         }),
       });
@@ -265,12 +290,15 @@ export function PaymentApprovalFlow({
 
           {/* Owner Auth Channel */}
           <div className="space-y-2.5 rounded-[18px] bg-[#1C1B23] border border-white/[0.07] p-4">
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className={`grid gap-1.5 ${firebaseAvailable ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
               {(
                 [
                   { id: "OWNER_PASSWORD", label: "Password", icon: KeyRound },
                   { id: "WEBAUTHN_SIMULATION", label: "Passkey Sim", icon: Fingerprint },
                   { id: "WEBAUTHN_PASSKEY", label: "WebAuthn", icon: Fingerprint },
+                  ...(firebaseAvailable
+                    ? [{ id: "FIREBASE_REAUTH" as const, label: "Google", icon: Globe }]
+                    : []),
                 ] as const
               ).map((m) => {
                 const Icon = m.icon;
@@ -300,7 +328,14 @@ export function PaymentApprovalFlow({
               </p>
             )}
 
-            {authMode !== "WEBAUTHN_PASSKEY" && (
+            {authMode === "FIREBASE_REAUTH" && (
+              <p className="text-[11px] text-[#A6A4AE]">
+                Prompts Google popup re-authentication for{" "}
+                <strong className="text-white">{userEmail}</strong> and verifies a fresh Firebase ID token on the server.
+              </p>
+            )}
+
+            {authMode !== "WEBAUTHN_PASSKEY" && authMode !== "FIREBASE_REAUTH" && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-[#A6A4AE]">Owner password</span>

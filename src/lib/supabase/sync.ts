@@ -14,6 +14,9 @@ export interface SyncedAppUser {
   connectedWeb3Address: string | null;
   globalEmergencyLock: boolean;
   createdAt: Date;
+  authProvider?: "FIREBASE" | "SUPABASE" | "LOCAL" | "DEMO";
+  firebaseUid?: string;
+  signInProvider?: string;
 }
 
 /**
