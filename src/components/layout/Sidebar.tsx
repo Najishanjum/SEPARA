@@ -25,14 +25,13 @@ import { shortenAddress } from "@/lib/utils";
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, pendingApprovalsCount, refreshSession } = useDashboard();
+  const { user, pendingApprovalsCount, signOut } = useDashboard();
   const [segment, setSegment] = useState<"OWNER" | "DEVELOPER">(
     pathname.startsWith("/dashboard/developers") ? "DEVELOPER" : "OWNER"
   );
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    await refreshSession();
+    await signOut();
     router.push("/login");
   }
 

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Fingerprint, UserCheck, RotateCcw, Shield, Wallet } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Fingerprint, UserCheck, RotateCcw, Shield, Wallet, LogOut, Database } from "lucide-react";
 import { WordReveal } from "@/components/motion/WordReveal";
 import { FadeIn } from "@/components/motion/FadeIn";
 import { ActionButton } from "@/components/ui/buttons";
@@ -10,10 +11,12 @@ import { useDashboard } from "@/components/dashboard/dashboard-context";
 import { useToast } from "@/components/providers";
 
 export default function SettingsPage() {
-  const { user, refreshSession } = useDashboard();
+  const router = useRouter();
+  const { user, authProvider, supabaseConfigured, refreshSession, signOut } = useDashboard();
   const { toast } = useToast();
 
-  const [name, setName] = useState(user?.name ?? "");
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const name = draftName ?? user?.name ?? "";
   const [savingName, setSavingName] = useState(false);
   const [enrollingPasskey, setEnrollingPasskey] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -156,7 +159,7 @@ export default function SettingsPage() {
             <label className="text-xs font-medium text-[#55545A]">Owner Display Name</label>
             <input
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setDraftName(e.target.value)}
               className="w-full h-11 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3.5 text-sm text-[#111111]"
             />
           </div>
@@ -213,6 +216,40 @@ export default function SettingsPage() {
       <div className="rounded-[20px] bg-white border border-[#E8E8EB] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-[#6254F4]" strokeWidth={1.8} />
+            <h2 className="font-display text-lg font-bold text-[#111111]">
+              Authentication Session
+            </h2>
+            <span className="meta-label px-2.5 py-0.5 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A]">
+              {authProvider === "SUPABASE"
+                ? "SUPABASE AUTH"
+                : authProvider === "DEMO"
+                ? "DEMO SANDBOX"
+                : supabaseConfigured
+                ? "SUPABASE READY"
+                : "LOCAL FALLBACK"}
+            </span>
+          </div>
+          <p className="text-xs text-[#55545A]">
+            Signed in as <strong className="text-[#111111]">{user?.email}</strong>. Sign out to switch to another owner account.
+          </p>
+        </div>
+        <ActionButton
+          variant="secondary"
+          size="sm"
+          onClick={async () => {
+            await signOut();
+            router.push("/login");
+          }}
+        >
+          <LogOut className="w-3.5 h-3.5 mr-1.5 inline" />
+          Sign Out / Switch Account
+        </ActionButton>
+      </div>
+
+      <div className="rounded-[20px] bg-white border border-[#E8E8EB] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
             <Wallet className="w-4 h-4 text-[#111111]" strokeWidth={1.8} />
             <h2 className="font-display text-lg font-bold text-[#111111]">
               Connected Web3 Owner Wallet
@@ -226,6 +263,40 @@ export default function SettingsPage() {
           savedAddress={user?.connectedWeb3Address}
           onAddressSynced={() => refreshSession()}
         />
+      </div>
+
+      <div className="rounded-[20px] bg-white border border-[#E8E8EB] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Database className="w-4 h-4 text-[#6254F4]" strokeWidth={1.8} />
+            <h2 className="font-display text-lg font-bold text-[#111111]">
+              Authentication Session
+            </h2>
+            <span className="meta-label px-2.5 py-0.5 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A]">
+              {authProvider === "SUPABASE"
+                ? "SUPABASE AUTH"
+                : authProvider === "DEMO"
+                ? "DEMO SANDBOX"
+                : supabaseConfigured
+                ? "SUPABASE READY"
+                : "LOCAL FALLBACK"}
+            </span>
+          </div>
+          <p className="text-xs text-[#55545A]">
+            Signed in as <strong className="text-[#111111]">{user?.email}</strong>. Sign out to switch to another owner account.
+          </p>
+        </div>
+        <ActionButton
+          variant="secondary"
+          size="sm"
+          onClick={async () => {
+            await signOut();
+            router.push("/login");
+          }}
+        >
+          <LogOut className="w-3.5 h-3.5 mr-1.5 inline" />
+          Sign Out / Switch Account
+        </ActionButton>
       </div>
 
       <div className="rounded-[20px] bg-white border border-[#E8E8EB] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

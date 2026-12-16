@@ -759,18 +759,23 @@ export function resetFallbackState() {
   return g.__separaFallbackState;
 }
 
-export function findOrCreateFallbackUser(email: string, name?: string, password?: string) {
+export function findOrCreateFallbackUser(
+  email: string,
+  name?: string,
+  password?: string,
+  forcedId?: string
+) {
   const state = getFallbackState();
   const norm = email.toLowerCase().trim();
-  const existing = state.users.find((u) => u.email === norm);
+  const existing = state.users.find((u) => u.email === norm || (forcedId && u.id === forcedId));
   if (existing) return existing;
 
   const user: FallbackUser = {
-    id: `usr_${crypto.randomBytes(6).toString("hex")}`,
+    id: forcedId || `usr_${crypto.randomBytes(6).toString("hex")}`,
     email: norm,
     name: name?.trim() || norm.split("@")[0],
     role: "OWNER",
-    passwordHash: hashPassword(password || "SeparaDemo2026!"),
+    passwordHash: password ? hashPassword(password) : "SUPABASE_MANAGED",
     webauthnCredentialId: null,
     connectedWeb3Address: null,
     globalEmergencyLock: false,

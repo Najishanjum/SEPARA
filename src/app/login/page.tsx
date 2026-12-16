@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Shield, Lock, AlertCircle, Sparkles } from "lucide-react";
+import { Shield, Lock, AlertCircle, Sparkles, Database } from "lucide-react";
 import { WaveBackground } from "@/components/layout/WaveBackground";
 import { SeparaLogo } from "@/components/ui/separa-logo";
 import { ActionButton } from "@/components/ui/buttons";
@@ -18,6 +18,32 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [supabaseConfigured, setSupabaseConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data && typeof data.supabaseConfigured === "boolean") {
+          setSupabaseConfigured(data.supabaseConfigured);
+        }
+        const params = new URLSearchParams(window.location.search);
+        const errParam = params.get("error");
+        if (errParam) {
+          setError(
+            errParam === "missing_auth_code"
+              ? "Verification link was missing a confirmation code. Please sign in or request a new link."
+              : errParam
+          );
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -31,7 +57,13 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Sign in failed.");
-      toast({ title: "Owner session verified", tone: "success" });
+      toast({
+        title:
+          data.authProvider === "SUPABASE"
+            ? "Signed in with Supabase Auth"
+            : "Owner session verified",
+        tone: "success",
+      });
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
@@ -88,9 +120,23 @@ export default function LoginPage() {
         className="relative z-10 max-w-md w-full mx-auto my-10 rounded-[24px] bg-white border border-[#E8E8EB] p-8 shadow-[0_24px_60px_-20px_rgba(17,17,17,0.14)] space-y-6"
       >
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A] meta-label">
-            <Lock className="w-3 h-3" />
-            Human Owner Channel
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8F8F8] border border-[#E8E8EB] text-[#55545A] meta-label">
+              <Lock className="w-3 h-3" />
+              Human Owner Channel
+            </div>
+            {supabaseConfigured !== null && (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono-tabular uppercase tracking-wider ${
+                  supabaseConfigured
+                    ? "bg-[#36B88A]/10 border-[#36B88A]/30 text-[#1D855F]"
+                    : "bg-[#F2B84B]/12 border-[#F2B84B]/30 text-[#9A6B13]"
+                }`}
+              >
+                <Database className="w-3 h-3" />
+                {supabaseConfigured ? "Supabase Auth Live" : "Local / Fallback Auth"}
+              </div>
+            )}
           </div>
           <h1 className="font-display text-3xl font-extrabold tracking-[-0.045em] text-[#111111]">
             Sign in to SEPARA

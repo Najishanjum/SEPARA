@@ -2,9 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, ChevronRight, RotateCcw, Settings } from "lucide-react";
+import { Bell, ChevronRight, LogOut, RotateCcw, Settings } from "lucide-react";
 import { Web3ConnectButton } from "@/components/ui/web3-connect-button";
 import { NetworkSelectorDropdown } from "@/components/multichain/NetworkSelectorDropdown";
 import { useDashboard } from "@/components/dashboard/dashboard-context";
@@ -25,11 +25,13 @@ const ROUTE_TITLES: Record<string, string> = {
 
 export function Header() {
   const pathname = usePathname();
+  const router = useRouter();
   const { toast } = useToast();
   const {
     user,
     pendingApprovalsCount,
     refreshSession,
+    signOut,
   } = useDashboard();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -164,6 +166,18 @@ export function Header() {
                     >
                       <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.8} />
                       Reset Demo Data
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setProfileOpen(false);
+                        await signOut();
+                        router.push("/login");
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-left text-xs text-[#C2414B] hover:bg-[#E96C75]/10 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" strokeWidth={1.8} />
+                      Sign Out / Switch Account
                     </button>
                   </motion.div>
                 </>

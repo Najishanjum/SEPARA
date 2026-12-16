@@ -12,24 +12,32 @@ export interface DashboardUser {
   globalEmergencyLock: boolean;
 }
 
+export type AuthProviderMode = "DEMO" | "SUPABASE" | "LOCAL" | null;
+
 interface DashboardContextValue {
   user: DashboardUser | null;
   loadingUser: boolean;
+  supabaseConfigured: boolean;
+  authProvider: AuthProviderMode;
   selectedNetwork: "Base" | "Base Sepolia";
   setSelectedNetwork: (net: "Base" | "Base Sepolia") => void;
   pendingApprovalsCount: number;
   refreshSession: () => Promise<void>;
   refreshBadges: () => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 const DashboardContext = createContext<DashboardContextValue>({
   user: null,
   loadingUser: true,
+  supabaseConfigured: false,
+  authProvider: null,
   selectedNetwork: "Base",
   setSelectedNetwork: () => {},
   pendingApprovalsCount: 0,
   refreshSession: async () => {},
   refreshBadges: async () => {},
+  signOut: async () => {},
 });
 
 export function useDashboard() {
@@ -39,6 +47,8 @@ export function useDashboard() {
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<DashboardUser | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
+  const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [authProvider, setAuthProvider] = useState<AuthProviderMode>(null);
   const [selectedNetwork, setSelectedNetwork] = useState<"Base" | "Base Sepolia">("Base");
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
@@ -59,6 +69,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/auth/me");
       if (res.ok) {
         const data = await res.json();
+        setSupabaseConfigured(Boolean(data.supabaseConfigured));
+        setAuthProvider(data.authProvider ?? null);
         if (data.user) {
           setUser(data.user);
           await refreshBadges();
@@ -74,6 +86,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (demoLogin.ok) {
         const meRes = await fetch("/api/auth/me");
         const meData = meRes.ok ? await meRes.json() : { user: null };
+        setSupabaseConfigured(Boolean(meData.supabaseConfigured));
+        setAuthProvider(meData.authProvider ?? "DEMO");
         setUser(
           meData.user ?? {
             id: "demo_owner_separa",
@@ -94,14 +108,23 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshBadges]);
 
+  const signOut = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setAuthProvider(null);
+    setPendingApprovalsCount(0);
+  }, []);
+
   useEffect(() => {
     let active = true;
     async function initSession() {
       try {
         const res = await fetch("/api/auth/me");
         const data = res.ok ? await res.json() : { user: null };
+        if (!active) return;
+        setSupabaseConfigured(Boolean(data.supabaseConfigured));
+        setAuthProvider(data.authProvider ?? null);
         if (data.user) {
-          if (!active) return;
           setUser(data.user);
           await refreshBadges();
           return;
@@ -118,6 +141,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           const meRes = await fetch("/api/auth/me");
           const meJson = meRes.ok ? await meRes.json() : { user: null };
           if (!active) return;
+          setSupabaseConfigured(Boolean(meJson.supabaseConfigured));
+          setAuthProvider(meJson.authProvider ?? "DEMO");
           setUser(
             meJson.user ?? {
               id: demoJson.user?.id || "demo_owner_separa",
@@ -146,11 +171,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         loadingUser,
+        supabaseConfigured,
+        authProvider,
         selectedNetwork,
         setSelectedNetwork,
         pendingApprovalsCount,
         refreshSession,
         refreshBadges,
+        signOut,
       }}
     >
       {children}

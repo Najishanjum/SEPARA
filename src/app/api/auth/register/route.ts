@@ -6,6 +6,8 @@ import { setSessionCookie } from "@/lib/auth";
 import { seedUserWorkspace } from "@/lib/seed";
 import { recordAuditEvent } from "@/lib/audit";
 import { findOrCreateFallbackUser, getFallbackState } from "@/lib/demo-store";
+import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
 
 const registerSchema = z.object({
   name: z.string().min(2).max(80),
@@ -26,7 +28,101 @@ export async function POST(req: NextRequest) {
     }
 
     const email = parsed.data.email.toLowerCase().trim();
+    const displayName = parsed.data.name.trim();
 
+    // 1. Primary path when Supabase Auth is configured
+    if (isSupabaseConfigured()) {
+      const supabase = await createSupabaseServerClient();
+      if (!supabase) {
+        return NextResponse.json({ error: "Supabase client unavailable." }, { status: 500 });
+      }
+
+      const origin = req.nextUrl.origin;
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: parsed.data.password,
+        options: {
+          data: {
+            name: displayName,
+            role: "OWNER",
+            seedSandbox: parsed.data.seedSandbox,
+          },
+          emailRedirectTo: `${origin}/auth/callback`,
+        },
+      });
+
+      if (error) {
+        const status = error.message.toLowerCase().includes("already") ? 409 : 400;
+        return NextResponse.json({ error: error.message }, { status });
+      }
+
+      if (!data.user) {
+        return NextResponse.json(
+          { error: "Supabase registration did not return a user record." },
+          { status: 400 }
+        );
+      }
+
+      // Supabase returns empty identities array if the email already exists with Confirm Email on
+      if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return NextResponse.json(
+          { error: "An account with this email already exists. Please sign in instead." },
+          { status: 409 }
+        );
+      }
+
+      // If Confirm Email is enabled in Supabase, session will be null until user clicks the link
+      if (!data.session) {
+        // Pre-create app User row in Postgres (best-effort) so profile exists on confirmation
+        await syncSupabaseUserToApp({
+          supabaseUserId: data.user.id,
+          email,
+          name: displayName,
+          seedSandbox: parsed.data.seedSandbox,
+        }).catch(() => null);
+
+        return NextResponse.json({
+          needsEmailVerification: true,
+          email,
+          authProvider: "SUPABASE",
+          message:
+            "Confirmation link sent. Check your email and click the verification link to access your SEPARA dashboard.",
+        });
+      }
+
+      const synced = await syncSupabaseUserToApp({
+        supabaseUserId: data.user.id,
+        email,
+        name: displayName,
+        seedSandbox: parsed.data.seedSandbox,
+      });
+
+      if (!synced.fallbackMode) {
+        await recordAuditEvent({
+          userId: synced.user.id,
+          eventType: "AUTH_EVENT",
+          actorType: "HUMAN_OWNER",
+          actorId: synced.user.email,
+          summary: `Owner registered via Supabase Auth (${synced.user.email}).`,
+        }).catch(() => null);
+      }
+
+      await setSessionCookie(synced.user);
+
+      return NextResponse.json({
+        user: {
+          id: synced.user.id,
+          email: synced.user.email,
+          name: synced.user.name,
+          role: synced.user.role,
+        },
+        authProvider: "SUPABASE",
+        needsEmailVerification: false,
+        fallbackMode: synced.fallbackMode,
+      });
+    }
+
+    // 2. Local / Database-only / Demo fallback path when Supabase env vars are not set yet
     try {
       const existing = await prisma.user.findUnique({ where: { email } });
       if (existing) {
@@ -38,7 +134,7 @@ export async function POST(req: NextRequest) {
 
       const user = await prisma.user.create({
         data: {
-          name: parsed.data.name.trim(),
+          name: displayName,
           email,
           passwordHash: hashPassword(parsed.data.password),
           role: "OWNER",
@@ -66,6 +162,7 @@ export async function POST(req: NextRequest) {
           name: user.name,
           role: user.role,
         },
+        authProvider: "LOCAL",
       });
     } catch {
       const state = getFallbackState();
@@ -75,7 +172,7 @@ export async function POST(req: NextRequest) {
           { status: 409 }
         );
       }
-      const fbUser = findOrCreateFallbackUser(email, parsed.data.name, parsed.data.password);
+      const fbUser = findOrCreateFallbackUser(email, displayName, parsed.data.password);
       await setSessionCookie(fbUser);
       return NextResponse.json({
         user: {
@@ -84,6 +181,7 @@ export async function POST(req: NextRequest) {
           name: fbUser.name,
           role: fbUser.role,
         },
+        authProvider: "LOCAL_FALLBACK",
         fallbackMode: true,
       });
     }

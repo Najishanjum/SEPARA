@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { hashApiKey, signSessionToken, verifyPassword, verifySessionToken } from "@/lib/crypto";
 import { recordSecurityEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
+import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
 
 export const SESSION_COOKIE_NAME = "separa_session";
 
@@ -38,39 +40,63 @@ export async function getSessionUser() {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const payload = verifySessionToken(token);
-  if (!payload) return null;
 
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id: payload.userId },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        webauthnCredentialId: true,
-        connectedWeb3Address: true,
-        globalEmergencyLock: true,
-        createdAt: true,
-      },
-    });
-    if (user) return user;
-  } catch {
-    // Fallback when database is not provisioned (e.g. Vercel preview without Postgres)
+  if (payload) {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: payload.userId },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          webauthnCredentialId: true,
+          connectedWeb3Address: true,
+          globalEmergencyLock: true,
+          createdAt: true,
+        },
+      });
+      if (user) return user;
+    } catch {
+      // Fallback when database is not provisioned (e.g. Vercel preview without Postgres)
+    }
+
+    const fbState = getFallbackState();
+    const fbUser = fbState.users.find((u) => u.id === payload.userId || u.email === payload.email);
+    return {
+      id: fbUser?.id ?? payload.userId,
+      email: payload.email,
+      name: fbUser?.name ?? payload.name,
+      role: payload.role,
+      webauthnCredentialId: fbUser?.webauthnCredentialId ?? null,
+      connectedWeb3Address: fbUser?.connectedWeb3Address ?? null,
+      globalEmergencyLock: fbUser?.globalEmergencyLock ?? false,
+      createdAt: fbUser?.createdAt ? new Date(fbUser.createdAt) : new Date(),
+    };
   }
 
-  const fbState = getFallbackState();
-  const fbUser = fbState.users.find((u) => u.id === payload.userId || u.email === payload.email);
-  return {
-    id: fbUser?.id ?? payload.userId,
-    email: payload.email,
-    name: fbUser?.name ?? payload.name,
-    role: payload.role,
-    webauthnCredentialId: fbUser?.webauthnCredentialId ?? null,
-    connectedWeb3Address: fbUser?.connectedWeb3Address ?? null,
-    globalEmergencyLock: fbUser?.globalEmergencyLock ?? false,
-    createdAt: fbUser?.createdAt ? new Date(fbUser.createdAt) : new Date(),
-  };
+  // Resolve Supabase Auth SSR session if present (e.g. after email confirmation callback)
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (data.user?.email) {
+          const synced = await syncSupabaseUserToApp({
+            supabaseUserId: data.user.id,
+            email: data.user.email,
+            name: typeof data.user.user_metadata?.name === "string" ? data.user.user_metadata.name : undefined,
+            seedSandbox: data.user.user_metadata?.seedSandbox !== false,
+          });
+          return synced.user;
+        }
+      }
+    } catch {
+      // Ignore Supabase lookup failure if cookies/session unavailable
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -133,11 +159,14 @@ export async function verifyOwnerReauthentication(params: {
     challenge?: string;
   };
 }): Promise<{ ok: boolean; authMethod: "OWNER_PASSWORD" | "WEBAUTHN_PASSKEY" | "WEBAUTHN_SIMULATION"; error?: string }> {
+  let targetEmail: string | undefined;
+
   try {
     const dbUser = await prisma.user.findUnique({
       where: { id: params.userId },
     });
     if (dbUser) {
+      targetEmail = dbUser.email;
       if (params.authMode === "WEBAUTHN_PASSKEY") {
         if (
           dbUser.webauthnCredentialId &&
@@ -154,17 +183,41 @@ export async function verifyOwnerReauthentication(params: {
         };
       }
 
-      if (!params.password || !verifyPassword(params.password, dbUser.passwordHash)) {
+      if (
+        params.password &&
+        dbUser.passwordHash !== "SUPABASE_MANAGED" &&
+        verifyPassword(params.password, dbUser.passwordHash)
+      ) {
         return {
-          ok: false,
-          authMethod: params.authMode ?? "OWNER_PASSWORD",
-          error: "Invalid owner password. Privileged action denied.",
+          ok: true,
+          authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
         };
       }
 
+      if (
+        params.password &&
+        isSupabaseConfigured() &&
+        dbUser.email !== "demo@separa.security"
+      ) {
+        const supabase = await createSupabaseServerClient();
+        if (supabase) {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: dbUser.email,
+            password: params.password,
+          });
+          if (!error && data.user) {
+            return {
+              ok: true,
+              authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+            };
+          }
+        }
+      }
+
       return {
-        ok: true,
-        authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+        ok: false,
+        authMethod: params.authMode ?? "OWNER_PASSWORD",
+        error: "Invalid owner password. Privileged action denied.",
       };
     }
   } catch {
@@ -172,13 +225,40 @@ export async function verifyOwnerReauthentication(params: {
   }
 
   const fbUser = getFallbackState().users.find((u) => u.id === params.userId);
-  const validDemoPass = params.password === "SeparaDemo2026!";
-  const validUserPass = fbUser && params.password && verifyPassword(params.password, fbUser.passwordHash);
+  targetEmail = targetEmail ?? fbUser?.email;
+  const isDemoAccount = !targetEmail || targetEmail === "demo@separa.security";
+  const validDemoPass = isDemoAccount && params.password === "SeparaDemo2026!";
+  const validUserPass =
+    fbUser &&
+    params.password &&
+    fbUser.passwordHash !== "SUPABASE_MANAGED" &&
+    verifyPassword(params.password, fbUser.passwordHash);
+
   if (validDemoPass || validUserPass) {
     return {
       ok: true,
       authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
     };
+  }
+
+  if (params.password && isSupabaseConfigured() && targetEmail && targetEmail !== "demo@separa.security") {
+    try {
+      const supabase = await createSupabaseServerClient();
+      if (supabase) {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: targetEmail,
+          password: params.password,
+        });
+        if (!error && data.user) {
+          return {
+            ok: true,
+            authMethod: params.authMode === "WEBAUTHN_SIMULATION" ? "WEBAUTHN_SIMULATION" : "OWNER_PASSWORD",
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
 
   return {

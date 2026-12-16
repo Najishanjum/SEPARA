@@ -6,6 +6,8 @@ import { setSessionCookie } from "@/lib/auth";
 import { DEMO_EMAIL, DEMO_PASSWORD, ensureDemoUserSeeded } from "@/lib/seed";
 import { recordAuditEvent } from "@/lib/audit";
 import { getFallbackState, verifyFallbackPassword } from "@/lib/demo-store";
+import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
 
 const loginSchema = z.object({
   email: z.string().email().optional(),
@@ -45,7 +47,6 @@ export async function POST(req: NextRequest) {
           },
         });
       } catch {
-        // Fallback for read-only / unconfigured serverless environments (e.g. Vercel without Postgres)
         const fbDemo = getFallbackState().users[0];
         await setSessionCookie(fbDemo);
         return NextResponse.json({
@@ -70,13 +71,71 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
     }
 
+    // 1. Primary path when Supabase Auth is configured (for non-demo users)
+    if (isSupabaseConfigured() && email !== DEMO_EMAIL) {
+      const supabase = await createSupabaseServerClient();
+      if (!supabase) {
+        return NextResponse.json({ error: "Supabase client unavailable." }, { status: 500 });
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error || !data.user) {
+        const message =
+          error?.message || "Invalid email or password.";
+        return NextResponse.json({ error: message }, { status: 401 });
+      }
+
+      const metaSeed =
+        typeof data.user.user_metadata?.seedSandbox === "boolean"
+          ? data.user.user_metadata.seedSandbox
+          : true;
+
+      const synced = await syncSupabaseUserToApp({
+        supabaseUserId: data.user.id,
+        email: data.user.email || email,
+        name:
+          typeof data.user.user_metadata?.name === "string"
+            ? data.user.user_metadata.name
+            : undefined,
+        seedSandbox: metaSeed,
+      });
+
+      if (!synced.fallbackMode) {
+        await recordAuditEvent({
+          userId: synced.user.id,
+          eventType: "AUTH_EVENT",
+          actorType: "HUMAN_OWNER",
+          actorId: synced.user.email,
+          summary: "Owner authenticated via Supabase Auth.",
+        }).catch(() => null);
+      }
+
+      await setSessionCookie(synced.user);
+
+      return NextResponse.json({
+        user: {
+          id: synced.user.id,
+          email: synced.user.email,
+          name: synced.user.name,
+          role: synced.user.role,
+        },
+        authProvider: "SUPABASE",
+        fallbackMode: synced.fallbackMode,
+      });
+    }
+
+    // 2. Local / Database-only / Demo login path
     try {
       if (email === DEMO_EMAIL) {
         await ensureDemoUserSeeded();
       }
 
       const user = await prisma.user.findUnique({ where: { email } });
-      if (!user || !verifyPassword(password, user.passwordHash)) {
+      if (!user || user.passwordHash === "SUPABASE_MANAGED" || !verifyPassword(password, user.passwordHash)) {
         return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
       }
 
@@ -96,6 +155,7 @@ export async function POST(req: NextRequest) {
           name: user.name,
           role: user.role,
         },
+        authProvider: "LOCAL",
       });
     } catch {
       const fbUser = getFallbackState().users.find((u) => u.email === email);
@@ -110,6 +170,7 @@ export async function POST(req: NextRequest) {
           name: fbUser.name,
           role: fbUser.role,
         },
+        authProvider: "LOCAL_FALLBACK",
         fallbackMode: true,
       });
     }

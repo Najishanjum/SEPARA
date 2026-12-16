@@ -3,15 +3,16 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
 model User {
   id                   String          @id @default(cuid())
+  supabaseUserId       String?         @unique
   email                String          @unique
   name                 String
-  passwordHash         String
+  passwordHash         String          @default("SUPABASE_MANAGED")
   role                 String          @default("OWNER")
   webauthnCredentialId String?
   webauthnPublicKey    String?

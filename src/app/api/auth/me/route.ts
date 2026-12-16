@@ -4,10 +4,25 @@ import { getSessionUser, requireOwnerSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { recordAuditEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
+import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET() {
   const user = await getSessionUser();
-  return NextResponse.json({ user });
+  const supabaseConfigured = isSupabaseConfigured();
+  const authProvider = !user
+    ? null
+    : user.email === DEMO_EMAIL
+    ? "DEMO"
+    : supabaseConfigured
+    ? "SUPABASE"
+    : "LOCAL";
+
+  return NextResponse.json({
+    user,
+    supabaseConfigured,
+    authProvider,
+  });
 }
 
 const patchMeSchema = z.object({
