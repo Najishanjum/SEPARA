@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { setSessionCookie } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
-import { isFirebaseAdminConfigured, verifyFirebaseIdToken } from "@/lib/firebase/admin";
+import { isFirebaseAdminConfigured } from "@/lib/firebase/env";
 import { syncFirebaseUserToApp } from "@/lib/firebase/sync";
 
 const firebaseAuthSchema = z.object({
@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
 
     let verified;
     try {
+      const { verifyFirebaseIdToken } = await import("@/lib/firebase/admin");
       verified = await verifyFirebaseIdToken(parsed.data.idToken, true);
     } catch (err) {
       return NextResponse.json(

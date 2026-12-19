@@ -5,40 +5,54 @@ import { prisma } from "@/lib/prisma";
 import { recordAuditEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
-import { isFirebaseAdminConfigured } from "@/lib/firebase/admin";
+import {
+  isFirebaseAdminConfigured,
+  isFirebaseClientEnvConfigured,
+} from "@/lib/firebase/env";
 import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET() {
-  const user = await getSessionUser();
-  const supabaseConfigured = isSupabaseConfigured();
-  const firebaseClientConfigured = Boolean(
-    process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
-      process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN &&
-      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
-      process.env.NEXT_PUBLIC_FIREBASE_APP_ID
-  );
-  const firebaseConfigured = firebaseClientConfigured && isFirebaseAdminConfigured();
+  try {
+    const user = await getSessionUser();
+    const supabaseConfigured = isSupabaseConfigured();
+    const firebaseClientConfigured = isFirebaseClientEnvConfigured();
+    const firebaseConfigured = firebaseClientConfigured && isFirebaseAdminConfigured();
 
-  const authProvider = !user
-    ? null
-    : user.email === DEMO_EMAIL
-    ? "DEMO"
-    : user.authProvider
-    ? user.authProvider
-    : firebaseConfigured
-    ? "FIREBASE"
-    : supabaseConfigured
-    ? "SUPABASE"
-    : "LOCAL";
+    const authProvider = !user
+      ? null
+      : user.email === DEMO_EMAIL
+      ? "DEMO"
+      : user.authProvider
+      ? user.authProvider
+      : firebaseConfigured
+      ? "FIREBASE"
+      : supabaseConfigured
+      ? "SUPABASE"
+      : "LOCAL";
 
-  return NextResponse.json({
-    user,
-    supabaseConfigured,
-    firebaseConfigured,
-    firebaseClientConfigured,
-    authProvider,
-    signInProvider: user?.signInProvider ?? null,
-  });
+    return NextResponse.json({
+      user,
+      supabaseConfigured,
+      firebaseConfigured,
+      firebaseClientConfigured,
+      authProvider,
+      signInProvider: user?.signInProvider ?? null,
+    });
+  } catch (err) {
+    console.error("Auth me route error:", err);
+    return NextResponse.json(
+      {
+        user: null,
+        supabaseConfigured: isSupabaseConfigured(),
+        firebaseConfigured: false,
+        firebaseClientConfigured: isFirebaseClientEnvConfigured(),
+        authProvider: null,
+        signInProvider: null,
+        error: "Failed to inspect session.",
+      },
+      { status: 500 }
+    );
+  }
 }
 
 const patchMeSchema = z.object({

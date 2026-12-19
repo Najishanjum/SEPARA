@@ -6,10 +6,7 @@ import { recordSecurityEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
-import {
-  verifyFirebaseIdToken,
-  verifyFirebasePasswordWithIdentityToolkit,
-} from "@/lib/firebase/admin";
+import { verifyFirebasePasswordWithIdentityToolkit } from "@/lib/firebase/env";
 
 export const SESSION_COOKIE_NAME = "separa_session";
 
@@ -204,6 +201,7 @@ export async function verifyOwnerReauthentication(params: {
       };
     }
     try {
+      const { verifyFirebaseIdToken } = await import("@/lib/firebase/admin");
       const verified = await verifyFirebaseIdToken(params.firebaseIdToken, true);
       if (targetEmail && verified.email !== targetEmail.toLowerCase().trim()) {
         return {

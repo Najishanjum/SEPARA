@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   serverExternalPackages: ["@prisma/client"],
+  transpilePackages: ["firebase-admin", "jwks-rsa", "jose"],
 };
 
 export default nextConfig;
