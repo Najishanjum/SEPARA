@@ -8,12 +8,14 @@ import { recordAuditEvent } from "@/lib/audit";
 import { findOrCreateFallbackUser, getFallbackState } from "@/lib/demo-store";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { syncSupabaseUserToApp } from "@/lib/supabase/sync";
+import { applyReferralAttribution, ensureUserReferralCodeInDb } from "@/lib/referrals";
 
 const registerSchema = z.object({
   name: z.string().min(2).max(80),
   email: z.string().email(),
   password: z.string().min(8).max(128),
-  seedSandbox: z.boolean().optional().default(true),
+  seedSandbox: z.boolean().optional().default(false),
+  referralCode: z.string().max(32).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -97,6 +99,16 @@ export async function POST(req: NextRequest) {
         seedSandbox: parsed.data.seedSandbox,
       });
 
+      await ensureUserReferralCodeInDb(synced.user.id, synced.user.email).catch(() => null);
+
+      if (parsed.data.referralCode) {
+        await applyReferralAttribution({
+          newUserId: synced.user.id,
+          newUserEmail: synced.user.email,
+          referralCode: parsed.data.referralCode,
+        }).catch(() => null);
+      }
+
       if (!synced.fallbackMode) {
         await recordAuditEvent({
           userId: synced.user.id,
@@ -145,6 +157,16 @@ export async function POST(req: NextRequest) {
         await seedUserWorkspace(user.id, user.email, false);
       }
 
+      await ensureUserReferralCodeInDb(user.id, user.email).catch(() => null);
+
+      if (parsed.data.referralCode) {
+        await applyReferralAttribution({
+          newUserId: user.id,
+          newUserEmail: user.email,
+          referralCode: parsed.data.referralCode,
+        }).catch(() => null);
+      }
+
       await recordAuditEvent({
         userId: user.id,
         eventType: "AUTH_EVENT",
@@ -173,6 +195,13 @@ export async function POST(req: NextRequest) {
         );
       }
       const fbUser = findOrCreateFallbackUser(email, displayName, parsed.data.password);
+      if (parsed.data.referralCode) {
+        await applyReferralAttribution({
+          newUserId: fbUser.id,
+          newUserEmail: fbUser.email,
+          referralCode: parsed.data.referralCode,
+        }).catch(() => null);
+      }
       await setSessionCookie(fbUser);
       return NextResponse.json({
         user: {

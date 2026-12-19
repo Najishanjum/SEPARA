@@ -64,7 +64,7 @@ export async function syncSupabaseUserToApp(params: {
           },
         });
 
-    if (params.seedSandbox) {
+    if (params.seedSandbox === true) {
       const walletCount = await prisma.agentWallet.count({
         where: { userId: user.id },
       });

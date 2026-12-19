@@ -36,13 +36,13 @@ export async function GET(req: NextRequest) {
     });
   } catch {
     const state = getFallbackState();
-    const fbUser = state.users[0];
+    const fbUser = state.users.find((u) => u.id === auth.user!.id);
     return NextResponse.json({
       globalEmergencyLock: fbUser?.globalEmergencyLock ?? false,
-      hasPasskeyRegistered: false,
+      hasPasskeyRegistered: Boolean(fbUser?.webauthnCredentialId),
       connectedWeb3Address: fbUser?.connectedWeb3Address ?? null,
-      wallets: state.wallets,
-      events: state.securityEvents,
+      wallets: state.wallets.filter((w) => w.userId === auth.user!.id),
+      events: state.securityEvents.filter((s) => s.userId === auth.user!.id),
     });
   }
 }
@@ -138,9 +138,13 @@ export async function POST(req: NextRequest) {
     });
   } catch {
     const state = getFallbackState();
-    for (const u of state.users) u.globalEmergencyLock = parsed.data.locked;
+    for (const u of state.users) {
+      if (u.id === auth.user!.id) u.globalEmergencyLock = parsed.data.locked;
+    }
     for (const w of state.wallets) {
-      if (w.policy) w.policy.emergencyLock = parsed.data.locked;
+      if (w.userId === auth.user!.id && w.policy) {
+        w.policy.emergencyLock = parsed.data.locked;
+      }
     }
   }
 

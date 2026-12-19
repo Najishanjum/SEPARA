@@ -25,7 +25,7 @@ import { shortenAddress } from "@/lib/utils";
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, pendingApprovalsCount, signOut } = useDashboard();
+  const { user, referral, pendingApprovalsCount, signOut } = useDashboard();
   const [segment, setSegment] = useState<"OWNER" | "DEVELOPER">(
     pathname.startsWith("/dashboard/developers") ? "DEVELOPER" : "OWNER"
   );
@@ -203,9 +203,33 @@ export function Sidebar() {
               <p className="font-mono-tabular text-[12px] font-medium text-[#111111] mt-0.5">
                 {user.connectedWeb3Address
                   ? shortenAddress(user.connectedWeb3Address, 5)
-                  : "Sandbox Owner Active"}
+                  : "No Web3 Wallet Linked"}
               </p>
             </div>
+
+            {referral && (
+              <Link
+                href="/dashboard/settings#referrals"
+                className="block rounded-2xl border border-[#E8E8EB] bg-white hover:border-[#111111]/30 px-3.5 py-2.5 transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tabular text-[11px] font-semibold text-[#111111]">
+                    {referral.referralCode}
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono-tabular px-2 py-0.5 rounded-full ${
+                      referral.rewardsUnlocked
+                        ? "bg-[#36B88A]/15 text-[#1D855F] font-semibold"
+                        : "bg-[#F8F8F8] text-[#55545A]"
+                    }`}
+                  >
+                    {referral.rewardsUnlocked
+                      ? "REWARDS UNLOCKED"
+                      : `${referral.referralCount}/${referral.rewardThreshold} REFS`}
+                  </span>
+                </div>
+              </Link>
+            )}
           </>
         )}
 

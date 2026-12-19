@@ -125,6 +125,7 @@ export async function GET(req: NextRequest) {
   } catch {
     const state = getFallbackState();
     const filtered = state.auditEvents.filter((e) => {
+      if (e.userId !== auth.user!.id) return false;
       if (allowedTypes && !allowedTypes.includes(e.eventType)) return false;
       if (!q) return true;
       return (

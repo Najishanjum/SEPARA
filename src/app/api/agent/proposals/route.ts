@@ -237,9 +237,12 @@ export async function POST(req: NextRequest) {
     } catch {
       // Vercel fallback store evaluation
       const state = getFallbackState();
-      const wallet =
-        state.wallets.find((w) => (input.walletId ? w.id === input.walletId : true)) ??
-        state.wallets[0];
+      const wallet = state.wallets.find(
+        (w) =>
+          w.userId === userId &&
+          (input.walletId ? w.id === input.walletId : true) &&
+          (agentId ? w.agentId === agentId : true)
+      );
       if (!wallet?.policy) {
         return NextResponse.json({ error: "Target wallet not found." }, { status: 404 });
       }
@@ -250,11 +253,12 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const ownerUser = state.users.find((u) => u.id === userId);
       const amountUsd = Number(input.amount) * (DEMO_TOKEN_PRICES_USD[input.token] ?? 1);
       const policy = wallet.policy;
       const approvedList = safeJsonArray(policy.approvedRecipientsJson).map((r) => r.toLowerCase());
       const isAllowlisted = approvedList.includes(input.recipient.toLowerCase());
-      const locked = state.users[0]?.globalEmergencyLock || policy.emergencyLock || wallet.status !== "ACTIVE";
+      const locked = ownerUser?.globalEmergencyLock || policy.emergencyLock || wallet.status !== "ACTIVE";
 
       let decision: "AUTO_APPROVED" | "HUMAN_APPROVAL_REQUIRED" | "REJECTED" = "HUMAN_APPROVAL_REQUIRED";
       let reason = `Routed to Human Approval Center under policy v${policy.version}.`;
@@ -323,6 +327,7 @@ export async function POST(req: NextRequest) {
 
       state.auditEvents.unshift({
         id: `aud_${Date.now()}`,
+        userId,
         eventType: "PROPOSAL_SUBMITTED",
         actorType: "AI_AGENT",
         actorId: wallet.agent.name,

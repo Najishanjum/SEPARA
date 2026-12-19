@@ -20,6 +20,7 @@ export interface WalletOverviewProps {
   lockedBalanceUsd: number;
   dailyLimitUsd: number;
   dailyRemainingUsd: number;
+  isDemo?: boolean;
   replayKey?: string | number;
   onDepositClick: () => void;
 }
@@ -33,6 +34,7 @@ export function WalletOverview({
   lockedBalanceUsd,
   dailyLimitUsd,
   dailyRemainingUsd,
+  isDemo = false,
   replayKey,
   onDepositClick,
 }: WalletOverviewProps) {
@@ -80,7 +82,7 @@ export function WalletOverview({
               <ShieldCheck className="w-3 h-3" />
               PROTECTED
             </span>
-            <DemoBadge label="DEMO" dark />
+            {isDemo && <DemoBadge label="DEMO" dark />}
           </motion.div>
         </div>
 

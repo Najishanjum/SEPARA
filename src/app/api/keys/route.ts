@@ -40,18 +40,20 @@ export async function GET(req: NextRequest) {
   } catch {
     const state = getFallbackState();
     return NextResponse.json({
-      keys: state.apiKeys.map((k) => ({
-        id: k.id,
-        name: k.name,
-        keyPrefix: k.keyPrefix,
-        scope: k.scope,
-        status: k.status,
-        agentId: k.agentId,
-        agentName: k.agentName,
-        lastUsedAt: k.lastUsedAt,
-        createdAt: k.createdAt,
-      })),
-      agents: state.agents,
+      keys: state.apiKeys
+        .filter((k) => k.userId === auth.user!.id)
+        .map((k) => ({
+          id: k.id,
+          name: k.name,
+          keyPrefix: k.keyPrefix,
+          scope: k.scope,
+          status: k.status,
+          agentId: k.agentId,
+          agentName: k.agentName,
+          lastUsedAt: k.lastUsedAt,
+          createdAt: k.createdAt,
+        })),
+      agents: state.agents.filter((a) => a.userId === auth.user!.id),
     });
   }
 }
@@ -115,9 +117,15 @@ export async function POST(req: NextRequest) {
     });
   } catch {
     const state = getFallbackState();
-    const agent = state.agents.find((a) => a.id === parsed.data.agentId) ?? state.agents[0];
+    const agent = state.agents.find(
+      (a) => a.id === parsed.data.agentId && a.userId === auth.user!.id
+    );
+    if (!agent) {
+      return NextResponse.json({ error: "Agent not found." }, { status: 404 });
+    }
     const created = {
       id: `key_${Date.now()}`,
+      userId: auth.user.id,
       name: parsed.data.name.trim(),
       keyPrefix,
       keyHash,

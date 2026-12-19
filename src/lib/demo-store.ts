@@ -21,6 +21,18 @@ export interface FallbackUser {
   webauthnCredentialId: string | null;
   connectedWeb3Address: string | null;
   globalEmergencyLock: boolean;
+  referralCode?: string;
+  referredBy?: string | null;
+  referralCount?: number;
+  createdAt: string;
+}
+
+export interface FallbackReferral {
+  id: string;
+  referrerUserId: string;
+  referredUserId: string;
+  referredEmail: string;
+  referralCode: string;
   createdAt: string;
 }
 
@@ -132,6 +144,7 @@ export interface FallbackProposal {
 
 export interface FallbackSecurityEvent {
   id: string;
+  userId?: string;
   severity: string;
   category: string;
   title: string;
@@ -143,6 +156,7 @@ export interface FallbackSecurityEvent {
 
 export interface FallbackAuditEvent {
   id: string;
+  userId?: string;
   eventType: string;
   actorType: string;
   actorId: string;
@@ -160,6 +174,7 @@ export interface FallbackAuditEvent {
 
 export interface FallbackApiKey {
   id: string;
+  userId?: string;
   name: string;
   keyPrefix: string;
   keyHash: string;
@@ -179,6 +194,7 @@ interface FallbackState {
   auditEvents: FallbackAuditEvent[];
   apiKeys: FallbackApiKey[];
   agents: FallbackAgent[];
+  referrals: FallbackReferral[];
 }
 
 const g = globalThis as unknown as { __separaFallbackState?: FallbackState };
@@ -639,15 +655,20 @@ function createInitialState(): FallbackState {
         webauthnCredentialId: null,
         connectedWeb3Address: null,
         globalEmergencyLock: false,
+        referralCode: "SEP-100420",
+        referredBy: null,
+        referralCount: 0,
         createdAt: hrsAgo(72),
       },
     ],
     agents,
     wallets,
     proposals,
+    referrals: [],
     securityEvents: [
       {
         id: "sec_1",
+        userId: demoUserId,
         severity: "HIGH",
         category: "POLICY_VIOLATION",
         title: "Blocked unlisted bridge transfer proposal",
@@ -659,6 +680,7 @@ function createInitialState(): FallbackState {
       },
       {
         id: "sec_2",
+        userId: demoUserId,
         severity: "MEDIUM",
         category: "ISOLATION_ENFORCEMENT",
         title: "Rejected direct agent access to policy endpoint",
@@ -670,6 +692,7 @@ function createInitialState(): FallbackState {
       },
       {
         id: "sec_3",
+        userId: demoUserId,
         severity: "INFO",
         category: "ISOLATION_ENFORCEMENT",
         title: "Isolated key boundary health check passed",
@@ -682,6 +705,7 @@ function createInitialState(): FallbackState {
     auditEvents: [
       {
         id: "aud_1",
+        userId: demoUserId,
         eventType: "PROPOSAL_SUBMITTED",
         actorType: "AI_AGENT",
         actorId: "Treasury Rebalancer v2",
@@ -694,6 +718,7 @@ function createInitialState(): FallbackState {
       },
       {
         id: "aud_2",
+        userId: demoUserId,
         eventType: "POLICY_UPDATED",
         actorType: "HUMAN_OWNER",
         actorId: demoEmail,
@@ -704,6 +729,7 @@ function createInitialState(): FallbackState {
       },
       {
         id: "aud_3",
+        userId: demoUserId,
         eventType: "TX_EXECUTED",
         actorType: "SECURE_SIGNER",
         actorId: "ERC4337_SIMULATED_SIGNER",
@@ -721,6 +747,7 @@ function createInitialState(): FallbackState {
     apiKeys: [
       {
         id: "key_1",
+        userId: demoUserId,
         name: "treasury-rebalancer-prod",
         keyPrefix: k1.keyPrefix,
         keyHash: k1.keyHash,
@@ -733,6 +760,7 @@ function createInitialState(): FallbackState {
       },
       {
         id: "key_2",
+        userId: demoUserId,
         name: "api-procurement-mcp",
         keyPrefix: k2.keyPrefix,
         keyHash: k2.keyHash,
@@ -770,8 +798,12 @@ export function findOrCreateFallbackUser(
   const existing = state.users.find((u) => u.email === norm || (forcedId && u.id === forcedId));
   if (existing) return existing;
 
+  const newId = forcedId || `usr_${crypto.randomBytes(6).toString("hex")}`;
+  const refHash = crypto.createHash("sha256").update(`separa-ref:${newId}`).digest();
+  const refNum = (refHash.readUInt32BE(0) % 900000) + 100000;
+
   const user: FallbackUser = {
-    id: forcedId || `usr_${crypto.randomBytes(6).toString("hex")}`,
+    id: newId,
     email: norm,
     name: name?.trim() || norm.split("@")[0],
     role: "OWNER",
@@ -779,6 +811,9 @@ export function findOrCreateFallbackUser(
     webauthnCredentialId: null,
     connectedWeb3Address: null,
     globalEmergencyLock: false,
+    referralCode: `SEP-${refNum}`,
+    referredBy: null,
+    referralCount: 0,
     createdAt: new Date().toISOString(),
   };
   state.users.push(user);
@@ -797,7 +832,11 @@ export function getFallbackDashboard(user: {
   globalEmergencyLock: boolean;
 }) {
   const state = getFallbackState();
-  const pendingProposals = state.proposals.filter((p) => p.status === "PENDING_APPROVAL");
+  const isDemoUser = user.email === "demo@separa.security";
+  const userWallets = state.wallets.filter((w) => w.userId === user.id);
+  const userProposals = state.proposals.filter((p) => p.userId === user.id);
+  const userSecurityEvents = state.securityEvents.filter((s) => s.userId === user.id);
+  const pendingProposals = userProposals.filter((p) => p.status === "PENDING_APPROVAL");
 
   let totalBalanceUsd = 0;
   let totalUsdc = 0;
@@ -807,12 +846,12 @@ export function getFallbackDashboard(user: {
   let totalDailyRemainingUsd = 0;
   let activeAgentsCount = 0;
 
-  const walletSummaries = state.wallets.map((w) => {
+  const walletSummaries = userWallets.map((w) => {
     const balanceUsd =
       w.usdcBalance * DEMO_TOKEN_PRICES_USD.USDC +
       w.ethBalance * DEMO_TOKEN_PRICES_USD.ETH;
     const dailyLimit = w.policy?.dailyLimitUsd ?? 0;
-    const spentTodayUsd = state.proposals
+    const spentTodayUsd = userProposals
       .filter(
         (p) =>
           p.walletId === w.id &&
@@ -825,7 +864,7 @@ export function getFallbackDashboard(user: {
         ? Math.max(0, dailyLimit - spentTodayUsd)
         : 0;
 
-    const walletExec = state.proposals.filter(
+    const walletExec = userProposals.filter(
       (p) => p.walletId === w.id && p.status === "EXECUTED"
     );
     const spentVolumeUsd = walletExec.reduce((sum, p) => sum + p.amountUsd, 0);
@@ -847,14 +886,14 @@ export function getFallbackDashboard(user: {
       spentWeekUsd: spentVolumeUsd,
       dailyRemainingUsd: dailyRemaining,
       txCount: walletExec.length,
-      proposalCount: state.proposals.filter((p) => p.walletId === w.id).length,
+      proposalCount: userProposals.filter((p) => p.walletId === w.id).length,
       spentVolumeUsd,
     };
   });
 
   return {
     user,
-    demoMode: true,
+    demoMode: isDemoUser,
     demoPrices: DEMO_TOKEN_PRICES_USD,
     metrics: {
       totalBalanceUsd,
@@ -865,15 +904,15 @@ export function getFallbackDashboard(user: {
       totalDailyLimitUsd,
       activeAgentsCount,
       pendingApprovalsCount: pendingProposals.length,
-      protectedTransactionsCount: 120 + state.proposals.length,
+      protectedTransactionsCount: (isDemoUser ? 120 : 0) + userProposals.length,
     },
     wallets: walletSummaries,
     pendingProposals,
-    recentProposals: state.proposals,
-    transactions: state.proposals
+    recentProposals: userProposals,
+    transactions: userProposals
       .filter((p) => p.transaction)
       .map((p) => ({ ...p.transaction, walletId: p.walletId, amountUsd: p.amountUsd })),
-    securityEvents: state.securityEvents,
+    securityEvents: userSecurityEvents,
   };
 }
 
@@ -885,7 +924,7 @@ export function approveFallbackProposal(params: {
   reason?: string;
 }) {
   const state = getFallbackState();
-  const prop = state.proposals.find((p) => p.id === params.proposalId);
+  const prop = state.proposals.find((p) => p.id === params.proposalId && p.userId === params.userId);
   if (!prop || prop.status !== "PENDING_APPROVAL") {
     return { ok: false, error: "Proposal not found or already resolved." };
   }
@@ -910,6 +949,7 @@ export function approveFallbackProposal(params: {
     prop.reason = params.reason || "Rejected by human owner.";
     state.auditEvents.unshift({
       id: `aud_${Date.now()}`,
+      userId: params.userId,
       eventType: "APPROVAL_REJECTED",
       actorType: "HUMAN_OWNER",
       actorId: params.userId,
@@ -943,6 +983,7 @@ export function approveFallbackProposal(params: {
 
   state.auditEvents.unshift({
     id: `aud_${Date.now()}`,
+    userId: params.userId,
     eventType: "TX_EXECUTED",
     actorType: "SECURE_SIGNER",
     actorId: "ERC4337_SIMULATED_SIGNER",

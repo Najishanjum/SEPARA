@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ wallets });
   } catch {
-    return NextResponse.json({ wallets: getFallbackState().wallets });
+    return NextResponse.json({
+      wallets: getFallbackState().wallets.filter((w) => w.userId === auth.user!.id),
+    });
   }
 }

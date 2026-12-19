@@ -49,7 +49,7 @@ export async function DELETE(
     return NextResponse.json({ key: { id: updated.id, status: updated.status } });
   } catch {
     const state = getFallbackState();
-    const key = state.apiKeys.find((k) => k.id === id);
+    const key = state.apiKeys.find((k) => k.id === id && k.userId === auth.user!.id);
     if (!key) return NextResponse.json({ error: "API key not found." }, { status: 404 });
     key.status = "REVOKED";
     return NextResponse.json({ key: { id: key.id, status: key.status } });

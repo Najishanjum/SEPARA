@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
   } catch {
     const state = getFallbackState();
     const list = state.proposals.filter((p) => {
+      if (p.userId !== auth.user!.id) return false;
       if (status && status !== "ALL" && p.status !== status) return false;
       if (walletId && walletId !== "ALL" && p.walletId !== walletId) return false;
       if (!search) return true;

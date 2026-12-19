@@ -28,9 +28,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ pending, history });
   } catch {
     const state = getFallbackState();
+    const mine = state.proposals.filter((p) => p.userId === auth.user!.id);
     return NextResponse.json({
-      pending: state.proposals.filter((p) => p.status === "PENDING_APPROVAL"),
-      history: state.proposals.filter((p) => p.status !== "PENDING_APPROVAL"),
+      pending: mine.filter((p) => p.status === "PENDING_APPROVAL"),
+      history: mine.filter((p) => p.status !== "PENDING_APPROVAL"),
     });
   }
 }

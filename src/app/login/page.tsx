@@ -66,6 +66,10 @@ export default function LoginPage() {
           });
         }
         const params = new URLSearchParams(window.location.search);
+        const refParam = params.get("ref");
+        if (refParam) {
+          localStorage.setItem("separa_referral_code", refParam.trim().toUpperCase());
+        }
         const errParam = params.get("error");
         if (errParam) {
           setError(
@@ -82,13 +86,18 @@ export default function LoginPage() {
   }, []);
 
   async function exchangeFirebaseToken(idToken: string, name?: string | null) {
+    const storedRef =
+      typeof window !== "undefined"
+        ? localStorage.getItem("separa_referral_code") || undefined
+        : undefined;
     const res = await fetch("/api/auth/firebase", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         idToken,
         name: name || undefined,
-        seedSandbox: true,
+        seedSandbox: false,
+        referralCode: storedRef,
       }),
     });
     const data = await res.json();

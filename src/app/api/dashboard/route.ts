@@ -4,12 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { DEMO_TOKEN_PRICES_USD } from "@/lib/crypto";
 import { getWalletSpendingStats } from "@/lib/policy-engine";
 import { getFallbackDashboard } from "@/lib/demo-store";
+import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET(req: NextRequest) {
   const auth = await requireOwnerSession(req);
   if (auth.error || !auth.user) return auth.error!;
 
   const userId = auth.user.id;
+  const isDemoUser = auth.user.email === DEMO_EMAIL;
 
   try {
     const [wallets, pendingProposals, recentProposals, transactions, securityEvents] =
@@ -90,12 +92,12 @@ export async function GET(req: NextRequest) {
       })
     );
 
-    const protectedCountBaseline = 120;
+    const protectedCountBaseline = isDemoUser ? 120 : 0;
     const protectedTransactionsCount = protectedCountBaseline + recentProposals.length;
 
     return NextResponse.json({
       user: auth.user,
-      demoMode: true,
+      demoMode: isDemoUser,
       demoPrices: DEMO_TOKEN_PRICES_USD,
       metrics: {
         totalBalanceUsd,

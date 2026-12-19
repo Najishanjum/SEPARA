@@ -6,6 +6,7 @@ import { generateDeterministicSmartAddress } from "@/lib/crypto";
 import { getWalletSpendingStats } from "@/lib/policy-engine";
 import { recordAuditEvent } from "@/lib/audit";
 import { getFallbackDashboard, getFallbackState } from "@/lib/demo-store";
+import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET(req: NextRequest) {
   const auth = await requireOwnerSession(req);
@@ -45,8 +46,8 @@ const createWalletSchema = z.object({
   agentDescription: z.string().min(4).max(240),
   framework: z.string().min(2).max(60).default("Custom MCP"),
   network: z.enum(["Base", "Base Sepolia"]).default("Base"),
-  initialUsdc: z.number().min(0).max(1000000).default(1000),
-  initialEth: z.number().min(0).max(100).default(0.1),
+  initialUsdc: z.number().min(0).max(1000000).default(0),
+  initialEth: z.number().min(0).max(100).default(0),
   allowedTokens: z.array(z.enum(["USDC", "ETH"])).min(1).default(["USDC"]),
   dailyLimitUsd: z.number().positive().max(100000).default(500),
   maxTransactionUsd: z.number().positive().max(50000).default(100),
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
           usdcBalance: data.initialUsdc,
           ethBalance: data.initialEth,
           lockedUsdc: 0,
-          isDemo: true,
+          isDemo: auth.user!.email === DEMO_EMAIL,
         },
       });
 
@@ -193,7 +194,7 @@ export async function POST(req: NextRequest) {
       usdcBalance: data.initialUsdc,
       ethBalance: data.initialEth,
       lockedUsdc: 0,
-      isDemo: true,
+      isDemo: auth.user.email === DEMO_EMAIL,
       lastActivityAt: new Date().toISOString(),
       createdAt: new Date().toISOString(),
       agent,

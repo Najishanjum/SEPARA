@@ -13,10 +13,20 @@ export interface DashboardUser {
   globalEmergencyLock: boolean;
 }
 
+export interface DashboardReferralSummary {
+  referralCode: string;
+  referralCount: number;
+  rewardThreshold: number;
+  rewardsUnlocked: boolean;
+  remainingForReward: number;
+  referredBy: string | null;
+}
+
 export type AuthProviderMode = "FIREBASE" | "DEMO" | "SUPABASE" | "LOCAL" | null;
 
 interface DashboardContextValue {
   user: DashboardUser | null;
+  referral: DashboardReferralSummary | null;
   loadingUser: boolean;
   supabaseConfigured: boolean;
   firebaseConfigured: boolean;
@@ -32,6 +42,7 @@ interface DashboardContextValue {
 
 const DashboardContext = createContext<DashboardContextValue>({
   user: null,
+  referral: null,
   loadingUser: true,
   supabaseConfigured: false,
   firebaseConfigured: false,
@@ -51,6 +62,7 @@ export function useDashboard() {
 
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<DashboardUser | null>(null);
+  const [referral, setReferral] = useState<DashboardReferralSummary | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [firebaseConfigured, setFirebaseConfigured] = useState(false);
@@ -80,6 +92,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setFirebaseConfigured(Boolean(data.firebaseConfigured));
         setAuthProvider(data.authProvider ?? null);
         setSignInProvider(data.signInProvider ?? null);
+        setReferral(data.referral ?? null);
         if (data.user) {
           setUser(data.user);
           await refreshBadges();
@@ -99,6 +112,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setFirebaseConfigured(Boolean(meData.firebaseConfigured));
         setAuthProvider(meData.authProvider ?? "DEMO");
         setSignInProvider(meData.signInProvider ?? null);
+        setReferral(meData.referral ?? null);
         setUser(
           meData.user ?? {
             id: "demo_owner_separa",
@@ -123,6 +137,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     await signOutFirebase();
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
+    setReferral(null);
     setAuthProvider(null);
     setSignInProvider(null);
     setPendingApprovalsCount(0);
@@ -139,6 +154,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setFirebaseConfigured(Boolean(data.firebaseConfigured));
         setAuthProvider(data.authProvider ?? null);
         setSignInProvider(data.signInProvider ?? null);
+        setReferral(data.referral ?? null);
         if (data.user) {
           setUser(data.user);
           await refreshBadges();
@@ -160,6 +176,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           setFirebaseConfigured(Boolean(meJson.firebaseConfigured));
           setAuthProvider(meJson.authProvider ?? "DEMO");
           setSignInProvider(meJson.signInProvider ?? null);
+          setReferral(meJson.referral ?? null);
           setUser(
             meJson.user ?? {
               id: demoJson.user?.id || "demo_owner_separa",
@@ -187,6 +204,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     <DashboardContext.Provider
       value={{
         user,
+        referral,
         loadingUser,
         supabaseConfigured,
         firebaseConfigured,

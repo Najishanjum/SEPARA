@@ -416,7 +416,7 @@ export async function authenticateAgentRequest(req: NextRequest) {
       error: null,
       apiKey: {
         ...fbKey,
-        userId: "demo_owner_separa",
+        userId: fbKey.userId || "demo_owner_separa",
         agent: agent || { id: fbKey.agentId, name: fbKey.agentName, status: "ACTIVE" },
       },
     };

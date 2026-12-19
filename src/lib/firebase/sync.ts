@@ -76,7 +76,7 @@ export async function syncFirebaseUserToApp(params: {
       // Safe no-op when optional column hasn't been added
     }
 
-    if (params.seedSandbox) {
+    if (params.seedSandbox === true) {
       const walletCount = await prisma.agentWallet.count({
         where: { userId: user.id },
       });

@@ -2,7 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
+import { useAccount, useBalance } from "wagmi";
+import { formatUnits } from "viem";
 import {
   Wallet,
   Cpu,
@@ -12,6 +15,9 @@ import {
   Send,
   X,
   Copy,
+  Plus,
+  Gift,
+  Link2,
 } from "lucide-react";
 import { WordReveal } from "@/components/motion/WordReveal";
 import { FadeIn } from "@/components/motion/FadeIn";
@@ -28,8 +34,10 @@ import { WalletBalance } from "@/components/wallet/WalletBalance";
 import { PermissionCardsStack } from "@/components/wallet/PermissionCard";
 import { ActionButton } from "@/components/ui/buttons";
 import { DemoBadge } from "@/components/ui/badges";
+import { Web3ConnectButton } from "@/components/ui/web3-connect-button";
 import { useDashboard } from "@/components/dashboard/dashboard-context";
 import { useToast } from "@/components/providers";
+import { shortenAddress } from "@/lib/utils";
 
 interface DashboardPayload {
   demoMode: boolean;
@@ -70,8 +78,14 @@ interface DashboardPayload {
 }
 
 export default function DashboardOverviewPage() {
-  const { user, selectedNetwork } = useDashboard();
+  const router = useRouter();
+  const { user, referral, selectedNetwork, refreshSession } = useDashboard();
   const { toast } = useToast();
+  const { address: connectedAddress, isConnected, chain } = useAccount();
+  const { data: liveBalance } = useBalance({
+    address: connectedAddress,
+    query: { enabled: Boolean(isConnected && connectedAddress) },
+  });
 
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,6 +93,9 @@ export default function DashboardOverviewPage() {
   const [timeFilter, setTimeFilter] = useState<"7D" | "30D" | "ALL">("30D");
   const [search, setSearch] = useState("");
   const [receiveModalOpen, setReceiveModalOpen] = useState(false);
+  const [depositToken, setDepositToken] = useState<"USDC" | "ETH">("USDC");
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositing, setDepositing] = useState(false);
   const [inspectedProposal, setInspectedProposal] =
     useState<ProposalDetailRecord | null>(null);
   const [visitKey, setVisitKey] = useState(0);
@@ -159,6 +176,53 @@ export default function DashboardOverviewPage() {
 
   const primaryWallet = data.wallets[0];
   const top3Agents = agentItems.slice(0, 3);
+  const liveBalanceFormatted = liveBalance
+    ? Number(formatUnits(liveBalance.value, liveBalance.decimals))
+    : null;
+  const liveNativeUsd =
+    liveBalanceFormatted !== null &&
+    (liveBalance?.symbol === "ETH" || liveBalance?.symbol === "WETH")
+      ? liveBalanceFormatted * (data.demoPrices?.ETH ?? 3250)
+      : null;
+
+  async function handleDepositFunds(e: React.FormEvent) {
+    e.preventDefault();
+    if (!primaryWallet) return;
+    const num = Number(depositAmount);
+    if (!num || num <= 0) {
+      toast({ title: "Enter a positive amount to deposit", tone: "error" });
+      return;
+    }
+    setDepositing(true);
+    try {
+      const res = await fetch(`/api/wallets/${primaryWallet.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "DEPOSIT",
+          token: depositToken,
+          amount: num,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Deposit failed.");
+      toast({
+        title: `Deposited ${num} ${depositToken} to ${primaryWallet.name}`,
+        tone: "success",
+      });
+      setDepositAmount("");
+      setReceiveModalOpen(false);
+      await loadDashboard();
+    } catch (err) {
+      toast({
+        title: "Deposit failed",
+        description: err instanceof Error ? err.message : "Error",
+        tone: "error",
+      });
+    } finally {
+      setDepositing(false);
+    }
+  }
 
   return (
     <>
@@ -169,12 +233,59 @@ export default function DashboardOverviewPage() {
       <div className="lg:hidden space-y-6 text-white">
         <WalletBalance
           ownerName={user?.name || "Owner"}
-          walletName={primaryWallet?.name || "Main Agent Treasury"}
+          walletName={primaryWallet?.name || (data.demoMode ? "Main Agent Treasury" : "Empty Owner Vault")}
           balanceUsd={data.metrics.totalBalanceUsd}
           usdcBalance={data.metrics.totalUsdc}
           isLocked={Boolean(user?.globalEmergencyLock)}
-          onDepositClick={() => setReceiveModalOpen(true)}
+          onDepositClick={() => {
+            if (primaryWallet) {
+              setReceiveModalOpen(true);
+            } else {
+              router.push("/dashboard/wallets");
+            }
+          }}
         />
+
+        {isConnected && connectedAddress && (
+          <div className="rounded-[20px] bg-[#1C1B23] border border-white/[0.07] p-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="meta-label text-[#A6A4AE]">CONNECTED · {chain?.name || selectedNetwork}</p>
+              <p className="font-mono-tabular text-xs text-white mt-0.5">
+                {shortenAddress(connectedAddress, 6)}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="font-mono-tabular text-sm font-semibold text-[#FFC52F]">
+                {liveBalanceFormatted !== null
+                  ? `${liveBalanceFormatted.toFixed(4)} ${liveBalance?.symbol ?? "ETH"}`
+                  : "..."}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!primaryWallet && (
+          <div className="rounded-[22px] bg-[#1C1B23] border border-white/[0.08] p-5 space-y-3">
+            <p className="meta-label text-[#FFC52F]">EMPTY STARTING STAGE</p>
+            <p className="text-xs text-[#A6A4AE] leading-relaxed">
+              Your vault starts at $0.00. Create an agent wallet to add funds and spending caps, or invite users with your referral code.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/dashboard/wallets">
+                <ActionButton variant="wallet" size="sm">
+                  Create Agent Wallet
+                </ActionButton>
+              </Link>
+              {referral && (
+                <Link href="/dashboard/settings#referrals">
+                  <ActionButton variant="secondaryDark" size="sm">
+                    {referral.referralCode} ({referral.referralCount}/10)
+                  </ActionButton>
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
 
         <PermissionCardsStack
           ownerName={user?.name || "Owner"}
@@ -250,7 +361,14 @@ export default function DashboardOverviewPage() {
           </div>
 
           <FadeIn delay={0.3} className="flex items-center gap-3 shrink-0">
-            <DemoBadge label="DEMO DATA · BASE SIMULATION" />
+            {data.demoMode ? (
+              <DemoBadge label="DEMO DATA · BASE SIMULATION" />
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E8E8EB] meta-label text-[#55545A]">
+                <span className="w-2 h-2 rounded-full bg-[#36B88A]" />
+                {isConnected ? "LIVE WALLET LINKED" : "OWNER VAULT"}
+              </span>
+            )}
             <Link href="/dashboard/transactions?propose=1">
               <ActionButton withArrow>
                 <Send className="w-4 h-4 mr-1.5 inline" strokeWidth={1.8} />
@@ -260,6 +378,38 @@ export default function DashboardOverviewPage() {
           </FadeIn>
         </div>
 
+        {/* Live Connected Web3 Account Bar (when wallet is connected) */}
+        {isConnected && connectedAddress && (
+          <div className="rounded-[20px] bg-white border border-[#E8E8EB] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#36B88A]/12 border border-[#36B88A]/30 flex items-center justify-center text-[#1D855F]">
+                <Link2 className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="meta-label text-[#92929A]">
+                  CONNECTED ACCOUNT · {chain?.name || selectedNetwork}
+                </p>
+                <p className="font-mono-tabular text-sm font-semibold text-[#111111]">
+                  {shortenAddress(connectedAddress, 6)}
+                </p>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="meta-label text-[#92929A]">ON-CHAIN ACCOUNT BALANCE</p>
+              <p className="font-mono-tabular text-lg font-bold text-[#111111]">
+                {liveBalanceFormatted !== null
+                  ? `${liveBalanceFormatted.toFixed(4)} ${liveBalance?.symbol ?? "ETH"}`
+                  : "Fetching..."}
+                {liveNativeUsd !== null && (
+                  <span className="text-xs font-normal text-[#55545A] ml-2">
+                    (≈ ${liveNativeUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* 4 Horizontal Statistic Cards with individual directional entrances & count-up */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-5">
           <StatsCard
@@ -268,7 +418,13 @@ export default function DashboardOverviewPage() {
             prefix="$"
             decimals={2}
             replayKey={visitKey}
-            description="Demo balance across Base vaults"
+            description={
+              data.demoMode
+                ? "Demo balance across Base vaults"
+                : data.wallets.length === 0
+                ? "Empty starting vault — add funds or create a wallet"
+                : "Total balance across your agent vaults"
+            }
             icon={Wallet}
             href="/dashboard/wallets"
             delay={0}
@@ -308,10 +464,10 @@ export default function DashboardOverviewPage() {
           />
         </div>
 
-        {/* Large Wallet Overview Card */}
-        {primaryWallet && (
+        {/* Large Wallet Overview Card or Empty Starting Stage */}
+        {primaryWallet ? (
           <WalletOverview
-            walletName="Main Agent Treasury"
+            walletName={data.demoMode ? "Main Agent Treasury" : primaryWallet.name}
             network={selectedNetwork}
             address={primaryWallet.address}
             totalUsdcEquivalent={data.metrics.totalUsdc}
@@ -320,9 +476,66 @@ export default function DashboardOverviewPage() {
             lockedBalanceUsd={data.metrics.totalLockedUsdc}
             dailyLimitUsd={data.metrics.totalDailyLimitUsd}
             dailyRemainingUsd={data.metrics.availableDailyLimitUsd}
+            isDemo={data.demoMode}
             replayKey={visitKey}
             onDepositClick={() => setReceiveModalOpen(true)}
           />
+        ) : (
+          <div className="rounded-[24px] bg-white border border-[#E8E8EB] p-6 grid lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-5 rounded-[20px] bg-[#141318] text-white p-6 space-y-5">
+              <div className="flex items-center justify-between">
+                <span className="meta-label text-[#A6A4AE]">{selectedNetwork} · NEW VAULT</span>
+                <span className="px-2.5 py-1 rounded-full bg-white/10 text-white font-mono-tabular text-[10px]">
+                  EMPTY STAGE
+                </span>
+              </div>
+              <div>
+                <p className="meta-label text-[#A6A4AE]">Treasury Balance</p>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-[36px] font-semibold tracking-[-0.03em] text-white leading-none font-mono-tabular">
+                    0.00
+                  </span>
+                  <span className="font-mono-tabular text-sm font-medium text-[#FFC52F]">
+                    USDC
+                  </span>
+                </div>
+                <p className="text-xs text-[#A6A4AE] mt-2">
+                  Start clean at $0.00. Provision an agent wallet, set spending limits, or connect your Web3 wallet.
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-4">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-[#111111] tracking-[-0.03em]">
+                  Set up your permission-separated vault
+                </h2>
+                <p className="text-sm text-[#55545A] mt-1">
+                  Your dashboard starts with zero balances and zero active agents. Create an agent wallet with your chosen budget or link your external Web3 account.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link href="/dashboard/wallets">
+                  <ActionButton>
+                    <Plus className="w-4 h-4 mr-1.5 inline" />
+                    Create Agent Wallet
+                  </ActionButton>
+                </Link>
+                <Web3ConnectButton
+                  savedAddress={user?.connectedWeb3Address}
+                  onAddressSynced={() => refreshSession()}
+                />
+                {referral && (
+                  <Link href="/dashboard/settings#referrals">
+                    <ActionButton variant="secondary">
+                      <Gift className="w-4 h-4 mr-1.5 inline text-[#6254F4]" />
+                      {referral.referralCode} · {referral.referralCount}/{referral.rewardThreshold} Refs
+                    </ActionButton>
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Agent Activity / Leaderboard Section (Reference 3 layout) */}
@@ -505,7 +718,44 @@ export default function DashboardOverviewPage() {
                 </p>
               </div>
 
+              <form onSubmit={handleDepositFunds} className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#55545A]">Add Balance to Vault</span>
+                  <div className="flex gap-1.5">
+                    {(["USDC", "ETH"] as const).map((tok) => (
+                      <button
+                        key={tok}
+                        type="button"
+                        onClick={() => setDepositToken(tok)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-mono-tabular border cursor-pointer ${
+                          depositToken === tok
+                            ? "bg-[#080808] border-[#080808] text-white"
+                            : "bg-[#F8F8F8] border-[#E8E8EB] text-[#55545A]"
+                        }`}
+                      >
+                        {tok}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="any"
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    placeholder={depositToken === "USDC" ? "100.00" : "0.05"}
+                    className="flex-1 h-10 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3 text-sm font-mono-tabular text-[#111111]"
+                  />
+                  <ActionButton type="submit" size="sm" loading={depositing}>
+                    Add Funds
+                  </ActionButton>
+                </div>
+              </form>
+
               <ActionButton
+                variant="secondary"
                 className="w-full"
                 onClick={() => {
                   navigator.clipboard.writeText(primaryWallet.address);

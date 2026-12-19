@@ -45,7 +45,8 @@ export default function RegisterPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [seedSandbox, setSeedSandbox] = useState(true);
+  const [referralCode, setReferralCode] = useState("");
+  const [seedSandbox, setSeedSandbox] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +57,14 @@ export default function RegisterPage() {
   } | null>(null);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const refParam = params.get("ref") || localStorage.getItem("separa_referral_code");
+    if (refParam) {
+      const normalized = refParam.trim().toUpperCase();
+      localStorage.setItem("separa_referral_code", normalized);
+      setTimeout(() => setReferralCode(normalized), 0);
+    }
+
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -77,15 +86,17 @@ export default function RegisterPage() {
         idToken,
         name: displayName || name || undefined,
         seedSandbox,
+        referralCode: referralCode.trim() || undefined,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Firebase account provisioning failed.");
+    localStorage.removeItem("separa_referral_code");
     toast({
       title: "Owner vault provisioned",
       description: seedSandbox
         ? "Seeded starter demo agent wallets and policies."
-        : "Clean owner workspace initialized.",
+        : "Clean empty owner workspace initialized ($0.00 starting balance).",
       tone: "success",
     });
     router.push("/dashboard");
@@ -127,10 +138,17 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, seedSandbox }),
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          seedSandbox,
+          referralCode: referralCode.trim() || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Registration failed.");
+      localStorage.removeItem("separa_referral_code");
 
       if (data.needsEmailVerification) {
         setVerificationSentTo(data.email || email);
@@ -306,6 +324,20 @@ export default function RegisterPage() {
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <label htmlFor="reg-ref" className="text-xs font-medium text-[#55545A]">
+                  Referral Code / Number <span className="text-[#92929A]">(optional)</span>
+                </label>
+                <input
+                  id="reg-ref"
+                  type="text"
+                  value={referralCode}
+                  onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                  placeholder="SEP-123456"
+                  className="w-full h-11 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3.5 font-mono-tabular text-sm text-[#111111]"
+                />
+              </div>
+
               <label className="flex items-start gap-2.5 rounded-2xl bg-[#F8F8F8] border border-[#E8E8EB] p-3.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -314,8 +346,7 @@ export default function RegisterPage() {
                   className="mt-0.5 accent-[#080808]"
                 />
                 <span className="text-xs text-[#55545A] leading-relaxed">
-                  Initialize with starter demo agent wallets, allowlists, and sample approval
-                  requests so I can test immediately.
+                  Load optional sample demo agent wallets instead of starting with a clean $0.00 empty vault.
                 </span>
               </label>
 

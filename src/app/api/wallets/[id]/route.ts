@@ -6,12 +6,17 @@ import { recordAuditEvent, recordSecurityEvent } from "@/lib/audit";
 import { getFallbackState } from "@/lib/demo-store";
 
 const patchWalletSchema = z.object({
-  action: z.enum(["PAUSE", "RESUME", "REVOKE", "UPDATE_SETTINGS"]),
+  action: z.enum(["PAUSE", "RESUME", "REVOKE", "UPDATE_SETTINGS", "DEPOSIT"]),
   name: z.string().min(2).max(80).optional(),
   description: z.string().min(4).max(240).optional(),
   network: z.enum(["Base", "Base Sepolia"]).optional(),
+  token: z.enum(["USDC", "ETH"]).optional(),
+  amount: z.number().positive().max(1000000).optional(),
   password: z.string().optional(),
-  authMode: z.enum(["OWNER_PASSWORD", "WEBAUTHN_PASSKEY", "WEBAUTHN_SIMULATION"]).optional(),
+  authMode: z
+    .enum(["OWNER_PASSWORD", "WEBAUTHN_PASSKEY", "WEBAUTHN_SIMULATION", "FIREBASE_REAUTH"])
+    .optional(),
+  firebaseIdToken: z.string().optional(),
   webauthnAssertion: z
     .object({
       credentialId: z.string().optional(),
@@ -50,11 +55,41 @@ export async function PATCH(
       );
     }
 
+    if (parsed.data.action === "DEPOSIT") {
+      if (!parsed.data.amount || !parsed.data.token) {
+        return NextResponse.json(
+          { error: "Deposit token and positive amount are required." },
+          { status: 400 }
+        );
+      }
+      const updated = await prisma.agentWallet.update({
+        where: { id: wallet.id },
+        data:
+          parsed.data.token === "USDC"
+            ? { usdcBalance: { increment: parsed.data.amount }, lastActivityAt: new Date() }
+            : { ethBalance: { increment: parsed.data.amount }, lastActivityAt: new Date() },
+        include: { agent: true, policy: true },
+      });
+
+      await recordAuditEvent({
+        userId: auth.user.id,
+        walletId: wallet.id,
+        eventType: "WALLET_FUNDED",
+        actorType: "HUMAN_OWNER",
+        actorId: auth.user.email,
+        summary: `Owner deposited ${parsed.data.amount} ${parsed.data.token} into "${updated.name}".`,
+      });
+
+      return NextResponse.json({ wallet: updated });
+    }
+
     if (parsed.data.action === "REVOKE" || parsed.data.action === "RESUME") {
       const reauth = await verifyOwnerReauthentication({
         userId: auth.user.id,
+        userEmail: auth.user.email,
         password: parsed.data.password,
         authMode: parsed.data.authMode,
+        firebaseIdToken: parsed.data.firebaseIdToken,
         webauthnAssertion: parsed.data.webauthnAssertion,
       });
       if (!reauth.ok) {
@@ -142,13 +177,24 @@ export async function PATCH(
     return NextResponse.json({ wallet: updated });
   } catch {
     const state = getFallbackState();
-    const wallet = state.wallets.find((w) => w.id === id);
+    const wallet = state.wallets.find((w) => w.id === id && w.userId === auth.user!.id);
     if (!wallet) return NextResponse.json({ error: "Wallet not found." }, { status: 404 });
+    if (parsed.data.action === "DEPOSIT") {
+      if (!parsed.data.amount || !parsed.data.token) {
+        return NextResponse.json({ error: "Deposit token and positive amount are required." }, { status: 400 });
+      }
+      if (parsed.data.token === "USDC") wallet.usdcBalance += parsed.data.amount;
+      else wallet.ethBalance += parsed.data.amount;
+      wallet.lastActivityAt = new Date().toISOString();
+      return NextResponse.json({ wallet });
+    }
     if (parsed.data.action === "REVOKE" || parsed.data.action === "RESUME") {
       const reauth = await verifyOwnerReauthentication({
         userId: auth.user.id,
+        userEmail: auth.user.email,
         password: parsed.data.password,
         authMode: parsed.data.authMode,
+        firebaseIdToken: parsed.data.firebaseIdToken,
       });
       if (!reauth.ok) return NextResponse.json({ error: reauth.error }, { status: 401 });
     }

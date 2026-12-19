@@ -4,11 +4,13 @@ import { setSessionCookie } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { isFirebaseAdminConfigured } from "@/lib/firebase/env";
 import { syncFirebaseUserToApp } from "@/lib/firebase/sync";
+import { applyReferralAttribution, ensureUserReferralCodeInDb } from "@/lib/referrals";
 
 const firebaseAuthSchema = z.object({
   idToken: z.string().min(20),
   name: z.string().min(1).max(80).optional(),
-  seedSandbox: z.boolean().optional().default(true),
+  seedSandbox: z.boolean().optional().default(false),
+  referralCode: z.string().max(32).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -51,6 +53,16 @@ export async function POST(req: NextRequest) {
       name: parsed.data.name || verified.name,
       seedSandbox: parsed.data.seedSandbox,
     });
+
+    await ensureUserReferralCodeInDb(synced.user.id, synced.user.email).catch(() => null);
+
+    if (synced.isNewUser && parsed.data.referralCode) {
+      await applyReferralAttribution({
+        newUserId: synced.user.id,
+        newUserEmail: synced.user.email,
+        referralCode: parsed.data.referralCode,
+      }).catch(() => null);
+    }
 
     if (!synced.fallbackMode) {
       await recordAuditEvent({

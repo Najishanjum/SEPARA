@@ -160,7 +160,7 @@ export async function PUT(
     return NextResponse.json({ policy: updatedPolicy, version: nextVersion });
   } catch {
     const state = getFallbackState();
-    const wallet = state.wallets.find((w) => w.id === walletId);
+    const wallet = state.wallets.find((w) => w.id === walletId && w.userId === auth.user!.id);
     if (!wallet?.policy) return NextResponse.json({ error: "Wallet policy not found." }, { status: 404 });
 
     const nextVersion = wallet.policy.version + 1;

@@ -2,7 +2,19 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Plus, Copy, Pause, Play, Ban, Eye, Pencil, X, Cpu, ShieldAlert } from "lucide-react";
+import {
+  Plus,
+  Copy,
+  Pause,
+  Play,
+  Ban,
+  Eye,
+  Pencil,
+  X,
+  Cpu,
+  ShieldAlert,
+  ArrowDownLeft,
+} from "lucide-react";
 import { WordReveal } from "@/components/motion/WordReveal";
 import { FadeIn } from "@/components/motion/FadeIn";
 import { ActionButton } from "@/components/ui/buttons";
@@ -69,7 +81,14 @@ export default function AgentWalletsPage() {
   const [formDailyLimit, setFormDailyLimit] = useState("500");
   const [formMaxTx, setFormMaxTx] = useState("100");
   const [formAutoApprove, setFormAutoApprove] = useState("10");
+  const [formInitialUsdc, setFormInitialUsdc] = useState("0");
+  const [formInitialEth, setFormInitialEth] = useState("0");
   const [formRecipients, setFormRecipients] = useState("");
+
+  const [depositWallet, setDepositWallet] = useState<WalletRecord | null>(null);
+  const [depositToken, setDepositToken] = useState<"USDC" | "ETH">("USDC");
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositing, setDepositing] = useState(false);
 
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
@@ -111,6 +130,8 @@ export default function AgentWalletsPage() {
           agentDescription: formAgentDesc || formDesc,
           network: formNetwork,
           allowedTokens: formTokens,
+          initialUsdc: Math.max(0, Number(formInitialUsdc) || 0),
+          initialEth: Math.max(0, Number(formInitialEth) || 0),
           dailyLimitUsd: Number(formDailyLimit) || 500,
           maxTransactionUsd: Number(formMaxTx) || 100,
           autoApproveBelowUsd: Number(formAutoApprove) || 10,
@@ -130,6 +151,8 @@ export default function AgentWalletsPage() {
       setFormDesc("");
       setFormAgentName("");
       setFormAgentDesc("");
+      setFormInitialUsdc("0");
+      setFormInitialEth("0");
       setFormRecipients("");
       await fetchWallets();
     } catch (err) {
@@ -140,6 +163,45 @@ export default function AgentWalletsPage() {
       });
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleDepositFunds(e: React.FormEvent) {
+    e.preventDefault();
+    if (!depositWallet) return;
+    const num = Number(depositAmount);
+    if (!num || num <= 0) {
+      toast({ title: "Enter a positive deposit amount", tone: "error" });
+      return;
+    }
+    setDepositing(true);
+    try {
+      const res = await fetch(`/api/wallets/${depositWallet.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "DEPOSIT",
+          token: depositToken,
+          amount: num,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Deposit failed.");
+      toast({
+        title: `Added ${num} ${depositToken} to "${depositWallet.name}"`,
+        tone: "success",
+      });
+      setDepositWallet(null);
+      setDepositAmount("");
+      await fetchWallets();
+    } catch (err) {
+      toast({
+        title: "Deposit failed",
+        description: err instanceof Error ? err.message : "Error",
+        tone: "error",
+      });
+    } finally {
+      setDepositing(false);
     }
   }
 
@@ -229,7 +291,9 @@ export default function AgentWalletsPage() {
               <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#E8E8EB] meta-label text-[#55545A]">
                 ERC-4337 SMART ACCOUNTS
               </span>
-              <DemoBadge label="SIMULATED ACCOUNTS" />
+              {user?.email === "demo@separa.security" && (
+                <DemoBadge label="SIMULATED ACCOUNTS" />
+              )}
             </div>
           </FadeIn>
           <WordReveal
@@ -256,6 +320,25 @@ export default function AgentWalletsPage() {
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-64 rounded-[20px] bg-white animate-pulse" />
           ))}
+        </div>
+      ) : wallets.length === 0 ? (
+        <div className="rounded-[24px] bg-white border border-[#E8E8EB] p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#F8F8F8] border border-[#E8E8EB] flex items-center justify-center mx-auto text-[#111111]">
+            <Cpu className="w-5 h-5" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h2 className="font-display text-xl font-bold text-[#111111]">
+              No agent wallets yet ($0.00 balance)
+            </h2>
+            <p className="text-xs text-[#55545A] leading-relaxed">
+              Your account starts clean at $0.00. Provision your first autonomous agent wallet,
+              set its initial USDC/ETH amount and spending caps, and start proposing payments.
+            </p>
+          </div>
+          <ActionButton onClick={() => setCreateOpen(true)}>
+            <Plus className="w-4 h-4 mr-1.5 inline" />
+            Create First Agent Wallet
+          </ActionButton>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -314,6 +397,12 @@ export default function AgentWalletsPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
+                      <span className="text-[#92929A]">Balance</span>
+                      <span className="font-mono-tabular font-semibold text-[#111111]">
+                        {w.usdcBalance.toFixed(2)} USDC · {w.ethBalance.toFixed(4)} ETH
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
                       <span className="text-[#92929A]">Daily Remaining</span>
                       <span className="font-mono-tabular font-semibold text-[#1D855F]">
                         {formatUsd(w.dailyRemainingUsd)} /{" "}
@@ -338,6 +427,19 @@ export default function AgentWalletsPage() {
                     <Eye className="w-3.5 h-3.5 mr-1 inline" />
                     Details
                   </ActionButton>
+                  {w.status !== "REVOKED" && (
+                    <ActionButton
+                      size="sm"
+                      onClick={() => {
+                        setDepositWallet(w);
+                        setDepositToken("USDC");
+                        setDepositAmount("");
+                      }}
+                    >
+                      <ArrowDownLeft className="w-3.5 h-3.5 mr-1 inline" />
+                      Deposit
+                    </ActionButton>
+                  )}
                   <ActionButton
                     variant="secondary"
                     size="sm"
@@ -513,6 +615,35 @@ export default function AgentWalletsPage() {
                       required
                       value={formAutoApprove}
                       onChange={(e) => setFormAutoApprove(e.target.value)}
+                      className="w-full h-10 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3 text-sm font-mono-tabular text-[#111111]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#55545A]">
+                      Starting USDC Amount (default 0)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formInitialUsdc}
+                      onChange={(e) => setFormInitialUsdc(e.target.value)}
+                      className="w-full h-10 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3 text-sm font-mono-tabular text-[#111111]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#55545A]">
+                      Starting ETH Amount (default 0)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={formInitialEth}
+                      onChange={(e) => setFormInitialEth(e.target.value)}
                       className="w-full h-10 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3 text-sm font-mono-tabular text-[#111111]"
                     />
                   </div>
@@ -700,6 +831,88 @@ export default function AgentWalletsPage() {
                   </ActionButton>
                   <ActionButton type="submit" loading={savingEdit}>
                     Save Settings
+                  </ActionButton>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Deposit Funds Modal */}
+      <AnimatePresence>
+        {depositWallet && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDepositWallet(null)}
+              className="fixed inset-0 bg-[#111111]/45 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-[24px] bg-white border border-[#E8E8EB] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="meta-label text-[#92929A]">ADD WALLET BALANCE</p>
+                  <h3 className="font-display text-xl font-bold text-[#111111]">
+                    Deposit to {depositWallet.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDepositWallet(null)}
+                  className="text-[#92929A] hover:text-[#111111]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form onSubmit={handleDepositFunds} className="space-y-4">
+                <div className="flex gap-2">
+                  {(["USDC", "ETH"] as const).map((tok) => (
+                    <button
+                      key={tok}
+                      type="button"
+                      onClick={() => setDepositToken(tok)}
+                      className={`flex-1 h-10 rounded-full text-xs font-mono-tabular border cursor-pointer ${
+                        depositToken === tok
+                          ? "bg-[#080808] border-[#080808] text-white"
+                          : "bg-[#F8F8F8] border-[#E8E8EB] text-[#55545A]"
+                      }`}
+                    >
+                      {tok}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#55545A]">
+                    Amount ({depositToken})
+                  </label>
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="any"
+                    required
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    placeholder={depositToken === "USDC" ? "250.00" : "0.10"}
+                    className="w-full h-11 rounded-xl bg-[#F8F8F8] border border-[#E8E8EB] px-3.5 text-sm font-mono-tabular text-[#111111]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <ActionButton
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setDepositWallet(null)}
+                  >
+                    Cancel
+                  </ActionButton>
+                  <ActionButton type="submit" loading={depositing}>
+                    Confirm Deposit
                   </ActionButton>
                 </div>
               </form>

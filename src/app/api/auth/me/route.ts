@@ -9,6 +9,7 @@ import {
   isFirebaseAdminConfigured,
   isFirebaseClientEnvConfigured,
 } from "@/lib/firebase/env";
+import { getUserReferralProfile } from "@/lib/referrals";
 import { DEMO_EMAIL } from "@/lib/seed";
 
 export async function GET() {
@@ -30,8 +31,13 @@ export async function GET() {
       ? "SUPABASE"
       : "LOCAL";
 
+    const referral = user
+      ? await getUserReferralProfile(user.id, user.email).catch(() => null)
+      : null;
+
     return NextResponse.json({
       user,
+      referral,
       supabaseConfigured,
       firebaseConfigured,
       firebaseClientConfigured,
